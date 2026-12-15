@@ -32,7 +32,14 @@ public sealed class MicrosoftTokenStore
     {
         System.IO.Directory.CreateDirectory(_directory);
         var encrypted = WindowsDpapi.Protect(Encoding.UTF8.GetBytes(refreshToken));
-        File.WriteAllBytes(FilePath(accountId), encrypted);
+        var path = FilePath(accountId);
+        var temp = path + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllBytes(temp, encrypted);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
 
         // 新写入的 .bin 也收进“仅当前用户/SYSTEM/管理员”的 ACL
         TokenDirectoryAcl.Protect(_directory);

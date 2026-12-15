@@ -340,7 +340,7 @@ public static class GameLauncher
 
     /// <summary>启动 java。调用方负责等待退出（<c>WaitForExitAsync</c>）与处置进程对象。</summary>
     /// <param name="windowTitle">自定义游戏窗口标题；空表示保持游戏自己的标题。</param>
-    public static Process Start(PreparedLaunch prepared, string? windowTitle = null)
+    public static Process Start(PreparedLaunch prepared, string? windowTitle = null, Action<string>? onOutput = null)
     {
         if (!prepared.CanLaunch)
             throw new InvalidOperationException(string.Join("；", prepared.Problems));
@@ -398,7 +398,7 @@ public static class GameLauncher
         // 早期失败（JVM 起不来、main class 找不到等）**不会**写 latest.log，
         // 唯一的信息就在 stderr 里。所以这里不能丢：写到实例 logs 下供失败后查看，
         // 同时持续把管道读空，避免缓冲区写满导致游戏卡死。
-        // 把这次真正执行的命令行记下来：出问题时要能和"手动跑一次"逐字对比
+        // 仅记录已脱敏的命令行。
         try
         {
             Directory.CreateDirectory(Path.Combine(prepared.Plan.WorkingDirectory, "logs"));
@@ -420,8 +420,8 @@ public static class GameLauncher
         var stdoutWriter = TryCreateWriter(stdoutPath);
         var stderrWriter = TryCreateWriter(stderrPath);
 
-        process.OutputDataReceived += (_, line) => WriteLine(stdoutWriter, line.Data);
-        process.ErrorDataReceived += (_, line) => WriteLine(stderrWriter, line.Data);
+        process.OutputDataReceived += (_, line) => WriteLine(stdoutWriter, line.Data, prepared.Plan.Redactor, onOutput);
+        process.ErrorDataReceived += (_, line) => WriteLine(stderrWriter, line.Data, prepared.Plan.Redactor, onOutput);
 
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
@@ -500,11 +500,12 @@ public static class GameLauncher
         }
     }
 
-    private static void WriteLine(StreamWriter? writer, string? line)
+    private static void WriteLine(StreamWriter? writer, string? line, LogRedactor redactor, Action<string>? onOutput)
     {
-        if (writer is null || line is null) return;
-
-        try { writer.WriteLine(line); } catch { }
+        if (line is null) return;
+        var clean = redactor.Clean(line);
+        try { writer?.WriteLine(clean); } catch { }
+        try { onOutput?.Invoke(clean); } catch { /* 界面更新失败不能中断管道读取。 */ }
     }
 
     private static void CloseQuietly(StreamWriter? writer)

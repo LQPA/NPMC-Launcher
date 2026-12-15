@@ -9,7 +9,8 @@ public static class MicrosoftDeviceCodeAuth
 {
     public const string DefaultScope = "XboxLive.signin offline_access";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    // 外部错误响应可能回显请求中的凭据。异常只携带本地文案、阶段和状态码。
+    private const string RequestFailed = "服务拒绝请求，请检查账号状态或稍后重试";
 
     public sealed record DeviceCode(
         string DeviceCodeValue,
@@ -62,7 +63,7 @@ public static class MicrosoftDeviceCodeAuth
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw new AuthException("请求设备码", response.StatusCode, body);
+            throw new AuthException("请求设备码", response.StatusCode, RequestFailed);
 
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
@@ -125,7 +126,7 @@ public static class MicrosoftDeviceCodeAuth
         var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
-            throw new AuthException("刷新令牌", response.StatusCode, body);
+            throw new AuthException("刷新令牌", response.StatusCode, RequestFailed);
 
         return ParseTokens(body, response.StatusCode, refreshToken);
     }
@@ -170,7 +171,7 @@ public static class MicrosoftDeviceCodeAuth
                 case "bad_verification_code":
                     throw new AuthException("轮询令牌", response.StatusCode, "设备码无效");
                 default:
-                    throw new AuthException("轮询令牌", response.StatusCode, body);
+                    throw new AuthException("轮询令牌", response.StatusCode, RequestFailed);
             }
         }
 
@@ -228,7 +229,8 @@ public static class MicrosoftDeviceCodeAuth
                 : 0;
 
         using var profile = await GetJsonAsync(
-            http, "https://api.minecraftservices.com/minecraft/profile", minecraftToken, cancellationToken)
+            http, "https://api.minecraftservices.com/minecraft/profile", minecraftToken, cancellationToken,
+            entitlementCount == 0 ? "未检测到游戏权益和 Java 版档案，请确认购买或订阅状态" : "找不到 Java 版档案，请先创建档案")
             .ConfigureAwait(false);
 
         var name = RequiredString(profile.RootElement, "name", "档案");
@@ -244,28 +246,26 @@ public static class MicrosoftDeviceCodeAuth
             JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
         using var response = await http.PostAsync(url, content, cancellationToken).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
         if (!response.IsSuccessStatusCode)
-            throw new AuthException("请求 " + new Uri(url).Host, response.StatusCode, body);
+            throw new AuthException("请求 " + new Uri(url).Host, response.StatusCode, RequestFailed);
 
-        return JsonDocument.Parse(body);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
     }
 
     private static async Task<JsonDocument> GetJsonAsync(
-        HttpClient http, string url, string bearer, CancellationToken cancellationToken)
+        HttpClient http, string url, string bearer, CancellationToken cancellationToken, string? missingProfile = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
         request.Headers.Accept.ParseAdd("application/json");
 
         using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
+        if (response.StatusCode == HttpStatusCode.NotFound && missingProfile is not null)
+            throw new AuthException("读取游戏档案", response.StatusCode, missingProfile);
         if (!response.IsSuccessStatusCode)
-            throw new AuthException("请求 " + new Uri(url).Host, response.StatusCode, body);
+            throw new AuthException("请求 " + new Uri(url).Host, response.StatusCode, RequestFailed);
 
-        return JsonDocument.Parse(body);
+        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
     }
 
     private static string RequiredString(JsonDocument document, string property, string stage)

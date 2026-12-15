@@ -84,12 +84,14 @@ public sealed record LaunchPlan(
         return list;
     }
 
+    public LogRedactor Redactor { get; init; } = LogRedactor.Default;
+
     /// <summary>人类可读的命令行，用于 last-command.txt 与排错。</summary>
     public string ToDisplayString()
     {
         var parts = new List<string> { Quote(JavaPath) };
         parts.AddRange(ToProcessArguments().Select(Quote));
-        return string.Join(' ', parts);
+        return Redactor.Clean(string.Join(' ', parts));
     }
 
     private static string Quote(string value)
@@ -307,7 +309,10 @@ public static class LaunchPlanFactory
             ? paths.JavaExe(jv.Component)
             : paths.JavaExe("java-runtime-gamma");
 
-        return new LaunchPlan(javaPath, gameDir, version.MainClass, jvm, game);
+        return new LaunchPlan(javaPath, gameDir, version.MainClass, jvm, game)
+        {
+            Redactor = new LogRedactor(context.AccessToken),
+        };
     }
 
     /// <summary>

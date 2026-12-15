@@ -74,7 +74,7 @@ public sealed class MicrosoftAccountService
 
     public void DeleteTokens(string accountId) => _tokens.Delete(accountId);
 
-    private static HttpClient CreateHttp() => new()
+    internal Func<HttpClient> CreateHttp { get; init; } = () => new()
     {
         Timeout = TimeSpan.FromSeconds(30),
     };

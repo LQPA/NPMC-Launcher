@@ -43,9 +43,11 @@ public static class SkinPortProvisioner
             }
         }
 
-        var hasLocalSkin = account.Skin is AccountSkin.Custom or AccountSkin.MojangName
-                           && !string.IsNullOrWhiteSpace(account.SkinPath)
-                           && File.Exists(account.SkinPath);
+        var skinPath = account.Kind != AccountKind.Microsoft
+                       && account.Skin is AccountSkin.Custom or AccountSkin.MojangName
+                       && File.Exists(account.SkinPath)
+            ? account.SkinPath
+            : null;
 
         // 注意：这里**不**关闭 useMojang / useCrafatar。
         // 其它玩家的 UUID 还要靠它们去正版服务器验证；本地账号由下方的
@@ -56,13 +58,13 @@ public static class SkinPortProvisioner
             var updated = SetBoolean(text, "useMojang", enabled: true);
             updated = SetBoolean(updated, "useCrafatar", enabled: true);
 
-            if (hasLocalSkin && agentPort is > 0)
+            if (skinPath is not null && agentPort is > 0)
             {
                 updated = SetBoolean(updated, "useCustomServer2", enabled: true);
                 updated = SetString(updated, "hostCustomServer2Skin",
                     $"http://127.0.0.1:{agentPort}/skins/%auto%");
             }
-            else if (!hasLocalSkin)
+            else
             {
                 updated = SetBoolean(updated, "useCustomServer2", enabled: false);
             }
@@ -75,7 +77,7 @@ public static class SkinPortProvisioner
             // 配置改不了不影响本地皮肤文件；最多仍会发一次远端请求。
         }
 
-        if (!hasLocalSkin) return;
+        if (skinPath is null) return;
 
         try
         {
@@ -84,13 +86,13 @@ public static class SkinPortProvisioner
 
             // 离线玩家走用户名；正版/其他玩家走 UUID 目录。
             var byName = Path.Combine(skins, account.Username + ".png");
-            File.Copy(account.SkinPath, byName, overwrite: true);
+            File.Copy(skinPath, byName, overwrite: true);
 
             var uuidDirectory = Path.Combine(skins, "uuid");
             Directory.CreateDirectory(uuidDirectory);
 
             var byUuid = Path.Combine(uuidDirectory, account.Uuid.Replace("-", "") + ".png");
-            File.Copy(account.SkinPath, byUuid, overwrite: true);
+            File.Copy(skinPath, byUuid, overwrite: true);
         }
         catch
         {

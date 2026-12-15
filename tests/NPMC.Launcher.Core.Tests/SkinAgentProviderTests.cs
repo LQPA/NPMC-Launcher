@@ -11,6 +11,7 @@ public class SkinAgentProviderTests
     [InlineData("6.0.58", true)]
     [InlineData("7.0.63", true)]
     [InlineData("10.0.77", false)]
+    [InlineData("13.0.85", false)]
     [InlineData("1.5.21", false)]
     public void Session_host_override_is_only_claimed_for_supported_authlib_versions(
         string authlibVersion, bool expected)
@@ -28,8 +29,9 @@ public class SkinAgentProviderTests
     [InlineData("9.0.75", true)]
     [InlineData("10.0.77", true)]
     [InlineData("12.0.0", true)]
-    [InlineData("13.0.0", false)]
-    public void Agent_attachment_covers_authlib_1_to_12(string authlibVersion, bool expected)
+    [InlineData("13.0.85", true)]
+    [InlineData("14.0.0", false)]
+    public void Agent_attachment_covers_authlib_1_to_13(string authlibVersion, bool expected)
     {
         var version = VersionJsonSerializer.Parse(
             $"{{\"id\":\"test\",\"libraries\":[{{\"name\":\"com.mojang:authlib:{authlibVersion}\"}}]}}");
