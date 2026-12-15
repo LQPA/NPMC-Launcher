@@ -12,7 +12,7 @@ public sealed class LaunchCommandTests : IDisposable
     private readonly string _root = Directory.CreateTempSubdirectory("npmc-launch-command-").FullName;
     public void Dispose() => Directory.Delete(_root, true);
 
-    private MainWindowViewModel CreateWindow(bool installed, OfflineNoticeChoice choice = OfflineNoticeChoice.Cancel)
+    private async Task<MainWindowViewModel> CreateWindowAsync(bool installed, OfflineNoticeChoice choice = OfflineNoticeChoice.Cancel)
     {
         var paths = new LauncherPaths(_root);
         if (installed)
@@ -31,6 +31,7 @@ public sealed class LaunchCommandTests : IDisposable
         Assert.False(vm.LaunchGameCommand.CanExecute(null));
         Assert.False(vm.DetailedDiagnosisCommand.CanExecute(null));
         vm.SelectedInstance = new InstanceListItem(paths, LauncherInstance.Create("A", "A", "test"));
+        await vm.SelectionRefresh.WaitAsync(TimeSpan.FromSeconds(5));
         return vm;
     }
 
@@ -39,7 +40,7 @@ public sealed class LaunchCommandTests : IDisposable
     [InlineData(true)]
     public async Task Missing_version_shows_and_dismisses_the_same_diagnosis_properties(bool detailed)
     {
-        var vm = CreateWindow(false);
+        var vm = await CreateWindowAsync(false);
         var changed = new List<string>();
         vm.PropertyChanged += (_, e) =>
         {
@@ -63,7 +64,7 @@ public sealed class LaunchCommandTests : IDisposable
     [Fact]
     public async Task Offline_cancel_returns_before_starting_or_creating_an_archive()
     {
-        var vm = CreateWindow(true);
+        var vm = await CreateWindowAsync(true);
         await ClickAsync(vm.LaunchGameCommand);
         Assert.Equal("已取消离线启动", vm.Status);
         Assert.False(vm.IsGameRunning);
@@ -74,7 +75,7 @@ public sealed class LaunchCommandTests : IDisposable
     [Fact]
     public async Task Archive_creation_failure_releases_the_instance_for_retry()
     {
-        var vm = CreateWindow(true, OfflineNoticeChoice.ContinueOnce);
+        var vm = await CreateWindowAsync(true, OfflineNoticeChoice.ContinueOnce);
         Directory.CreateDirectory(Path.Combine(_root, "logs"));
         File.WriteAllText(Path.Combine(_root, "logs", "launches"), "blocked");
         var states = new List<bool>();

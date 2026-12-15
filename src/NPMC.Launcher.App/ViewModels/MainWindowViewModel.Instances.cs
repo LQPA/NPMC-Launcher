@@ -303,19 +303,18 @@ public sealed partial class MainWindowViewModel
             // 页签上的数量（模组/资源包/光影/存档）必须跟实例走。
             // 以前只有 RefreshContentAsync 会刷新数量，停在「日志」页换实例时
             // 数字就留在上一个实例上（明明 2 个资源包，页签写 3）个
-            _ = RefreshCountsAsync(value);
-
-            if (IsLogTab) _ = RefreshLogAsync();
-            else _ = RefreshContentAsync();
+            var counts = RefreshCountsAsync(value);
+            var content = IsLogTab ? RefreshLogAsync() : RefreshContentAsync();
 
             _deleteConfirmPending = false;
             DeleteInstanceText = "删除实例";
             IsRenaming = false;
 
             // 换实例 → 重新判断该实例能不能用模组/光影
+            var capabilities = Task.CompletedTask;
             if (value is { } selectedInstance)
             {
-                _ = RefreshCapabilitiesAsync(selectedInstance);
+                capabilities = RefreshCapabilitiesAsync(selectedInstance);
                 SyncAccountChoice(selectedInstance.Model);
                 LoadBlockedModsForSelectedInstance(value);
                 ReleaseContentIcons();
@@ -331,9 +330,12 @@ public sealed partial class MainWindowViewModel
             JavaHint = "正在读取该实例需要的 Java…";
 
             // 换实例 → 重新列出可用的 Java（概览页那一行要用）
-            _ = LoadJavaChoicesAsync(value);
+            SelectionRefresh = Task.WhenAll(counts, content, capabilities, LoadJavaChoicesAsync(value));
         }
     }
+
+    // 选中实例后仍有后台读取版本文件的任务。需要释放实例目录时可等待本轮刷新。
+    internal Task SelectionRefresh { get; private set; } = Task.CompletedTask;
 
     public bool HasSelection => SelectedInstance is not null;
 
