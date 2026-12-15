@@ -4,7 +4,7 @@
 
 ## 从这里开始
 
-**01–10 和 beta.3 第二轮候选包均已通过本地验收。** 请使用 `dist/beta3-final/` 下的未签名 ZIP 和同名校验文件，已包含会话 09 的翻译回退与会话 10 的启动进度。尚未公开发布。见文末验收记录和[发布说明](RELEASE-1.0.0-beta.3.md)。
+**01–10 已完成， [v1.0.0-beta.3](https://github.com/LQPA/NPMC-Launcher/releases/tag/v1.0.0-beta.3) 已在 GitHub 公开预发布。** 请下载完整 Windows x64 未签名 ZIP 和同名校验文件。本地对应目录为 `dist/beta3-0c789ed/`。下文候选包为历史记录，发布哈希和 CI 结果见文末。另见[发布说明](RELEASE-1.0.0-beta.3.md)。
 
 后续新任务可沿用以下约定。
 
@@ -265,3 +265,19 @@ Windows，SDK 8.0.428。两轮分别执行 `dotnet build NPMC.Launcher.sln -c Re
 - **完整性。** 重算外层 ZIP、exe 旁校验文件及 SHA256SUMS.txt 所列哈希，解压后 41 个文件与打包目录逐一一致。单文件 exe 内 App、Infrastructure 和 Core 三个程序集解压后与本轮发布构建输出哈希一致。按会话 08 的排除规则核对 285 个源码路径及哈希全部一致，含 8 份 Java 源码、4 个皮肤 JAR 和构建脚本。核查路径、JAR 条目和常见凭据特征，未发现个人数据、密钥或 P2P 模块。许可与第三方声明匹配，licenses 目录 32 个文件，依赖清单 27 项与发布依赖及运行时 8.0.34 匹配。
 - **启动。** 按会话 08 的空便携目录方法从最终 ZIP 解压，在同一临时目录首次及再次启动真实 Avalonia 主窗口，均取得空实例概览 baseline，退出码 0。确认生成 minecraft/ 和 data/export-rules.txt。
 - **边界。** 工作区 icacls 设置 Medium 完整性标签仍被拒绝（退出码 5），临时目录解压启动通过。未验证工作区双击、全新 Windows、空缓存还原、真实账号登录、游戏进程和在线翻译，未重编 Java。未检查远端 CI。公开发布前仍需核对待提交文件及 CI，变更源码或签名后重新打包验收。本次未提交、推送、签名、打标签或发布。
+
+## beta.3 · GitHub 预发布与最终验证
+
+- [x] **2026-12-16 01:20（北京时间）已发布。** [GitHub 预发布页](https://github.com/LQPA/NPMC-Launcher/releases/tag/v1.0.0-beta.3) 的标签 `v1.0.0-beta.3` 已拉回核对，指向 `0c789ed7810d118c8b7769548aad293f8bd58a21`。发布记录另行提交，不移动标签。
+- **提交检查。** 核对 36 个修改和 22 个新增文件，按凭据、日志与皮肤（`dbda642`）、实例迁移与翻译等基础功能（`c5457e5`）、主窗口与 App 测试（`e87c637`）、CI 与发布材料（`674f96a`）四批提交并推送 main。每批运行暂存差异检查和 tools/verify-commit.ps1，未提交构建产物、游戏目录或个人凭据。
+- **首轮失败和修复。** [首轮 CI](https://github.com/LQPA/NPMC-Launcher/actions/runs/49599405593) 构建通过，App 78/79，Core 576/576。离线取消测试清理目录时 test.json 仍被占用。`2b251d1` 让测试等待选中实例后的刷新完成，[第二轮 CI](https://github.com/LQPA/NPMC-Launcher/actions/runs/49600035520) 655/655 通过。
+- **日志复测。** 第二轮包在本地第 6 轮 App 复测时发现短进程退出后 nmpc-stderr.log 仍被占用。`0c789ed` 让标准输出和错误流各自在读到末尾时关闭日志，增加独占打开两个日志及核对落盘脱敏内容的断言。两个修复均单独检查、提交并推送。
+- **发布依据。** [发布提交的 Windows CI](https://github.com/LQPA/NPMC-Launcher/actions/runs/49600460540) 在公开发布前通过。SDK 8.0.428，Release 构建 0 警告、0 错误，App 79/79、Core 576/576，0 跳过。从干净提交执行 `./tools/publish.ps1 -NoSign -OutDir dist/beta3-0c789ed/package`，加入发布说明后压缩。SOURCE.txt 与产品版本指向同一提交。
+- **独立验收。** 核对 285 份源码、27 项依赖、32 份 licenses 文件及交付清单。ZIP 解压后 41 个文件哈希一致，临时便携目录两次启动均退出 0。复用 NuGet 缓存独立构建包内源码，0 警告、0 错误，655/655 通过，发布策略 5/5，会话 09、10 专项 25/25，App 额外连续 15 轮各 79/79。
+- **发布验证。** 完整 ZIP 为 42,662,602 字节。核对 GitHub 草稿附件大小和摘要后公开为预发布，匿名回下载 ZIP 与同名 .sha256，两个文件均与本地哈希一致。仍未签名，工作区设置 Medium 标签受限，未在全新 Windows、真实账号或实际游戏中验证。
+
+| 发布文件 | SHA-256 |
+|---|---|
+| [Windows x64 ZIP](https://github.com/LQPA/NPMC-Launcher/releases/download/v1.0.0-beta.3/NPMC-Launcher-1.0.0-beta.3-win-x64-unsigned.zip) | `f47bcb4b9cc2452856e529d246d1e02a6b59f32618249d78f57979f8f26f29f5` |
+| NPMC.Launcher.App.exe | `99a033c7b17ee3dcf2740b93f95573c48b4f02c9280ffd44492bd78ec5efed36` |
+| SOURCE.zip | `4b152fa83025419a611727deceaf29ccb73c88a98095145908b5c1d12fe4e703` |
