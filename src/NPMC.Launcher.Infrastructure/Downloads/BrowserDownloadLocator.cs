@@ -55,7 +55,7 @@ public static class BrowserDownloadLocator
         try
         {
             var id = DownloadsFolderId;
-            if (SHGetKnownFolderPath(ref id, 0, IntPtr.Zero, out var pointer) == 0
+            if (OperatingSystem.IsWindows() && SHGetKnownFolderPath(ref id, 0, IntPtr.Zero, out var pointer) == 0
                 && pointer != IntPtr.Zero)
             {
                 try
@@ -81,6 +81,8 @@ public static class BrowserDownloadLocator
     /// <summary>默认浏览器的下载目录；识别不到返回 null。</summary>
     public static string? GetDefaultBrowserDownloadDirectory()
     {
+        if (!OperatingSystem.IsWindows()) return null;
+
         var progId = ReadDefaultBrowserProgId();
         if (string.IsNullOrWhiteSpace(progId)) return null;
 
@@ -109,6 +111,7 @@ public static class BrowserDownloadLocator
         return null;
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static string? ReadDefaultBrowserProgId()
     {
         try

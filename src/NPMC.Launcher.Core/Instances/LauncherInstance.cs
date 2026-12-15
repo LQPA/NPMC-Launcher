@@ -90,7 +90,8 @@ public sealed record LauncherInstance
     /// </summary>
     public int SortIndex { get; init; }
 
-    public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
+    // 旧清单可能没有创建时间。只在 Create 时赋当前时间，确保重复读取的身份一致。
+    public DateTimeOffset CreatedAt { get; init; }
 
     public static LauncherInstance Create(
         string id, string name, string versionId,

@@ -38,9 +38,10 @@ public sealed class TranslationClient
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     private readonly HttpClient _http;
+    private readonly TimeProvider _clock;
     private readonly string _cacheDirectory;
     private readonly TranslationCache _cache;
-    private readonly Dictionary<string, string?> _memory = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _memory = new(StringComparer.Ordinal);
     private readonly Action<string>? _log;
 
     // 每个端点各自记冷却时间：实测 gtx 会持续 429，而 dict-chrome-ex / MyMemory / Bing 仍然可用。
@@ -64,20 +65,21 @@ public sealed class TranslationClient
     private string? _bingToken;
     private DateTimeOffset _bingTokenExpires = DateTimeOffset.MinValue;
 
-    public TranslationClient(HttpClient http, string cacheDirectory, Action<string>? log = null)
+    public TranslationClient(HttpClient http, string cacheDirectory, Action<string>? log = null, TimeProvider? clock = null)
     {
         _http = http;
+        _clock = clock ?? TimeProvider.System;
         _cacheDirectory = cacheDirectory;
         _cache = new TranslationCache(cacheDirectory);
         _log = log;
     }
 
-    /// <summary>三个端点是否都在冷却（诊断/界面提示用）。</summary>
+    /// <summary>所有端点是否都在冷却（诊断/界面提示用）。</summary>
     public bool IsCoolingDown =>
-        DateTimeOffset.UtcNow < _gtxCooldownUntil
-        && DateTimeOffset.UtcNow < _bingCooldownUntil
-        && DateTimeOffset.UtcNow < _dictCooldownUntil
-        && DateTimeOffset.UtcNow < _myMemoryCooldownUntil;
+        _clock.GetUtcNow() < _gtxCooldownUntil
+        && _clock.GetUtcNow() < _bingCooldownUntil
+        && _clock.GetUtcNow() < _dictCooldownUntil
+        && _clock.GetUtcNow() < _myMemoryCooldownUntil;
 
     /// <summary>缓存文件路径（诊断用）。</summary>
     public string CachePath => _cache.CsvPath;
@@ -114,11 +116,11 @@ public sealed class TranslationClient
         }
 
         var result = await RequestAsync(normalized, targetLanguage, cancellationToken).ConfigureAwait(true);
-        _memory[key] = result;
 
         // 只有整段都翻成功才写缓存：半截译文一旦落盘，以后永远命中这半截
-        if (result is not null && !result.EndsWith(PartialMarker, StringComparison.Ordinal))
+        if (result is not null && !IsPartial(result))
         {
+            _memory[key] = result;
             _cache.Store(key, targetLanguage, normalized, result);
         }
 
@@ -126,6 +128,8 @@ public sealed class TranslationClient
     }
 
     /// <summary>未翻完时追加的标记；带这个标记的结果不进缓存。</summary>
+    public static bool IsPartial(string text) => text.EndsWith(PartialMarker, StringComparison.Ordinal);
+
     private const string PartialMarker = "\u2026（后文未翻译）";
 
     /// <summary>
@@ -136,13 +140,13 @@ public sealed class TranslationClient
     /// </summary>
     private async Task<string?> RequestAsync(string text, string targetLanguage, CancellationToken cancellationToken)
     {
-        var chunks = SplitForRequest(text, ChunkSize, MaxChunks);
+        var chunks = SplitForRequest(text, ChunkSize, MaxChunks + 1);
         if (chunks.Count == 0) return null;
 
         var builder = new StringBuilder();
-        var complete = true;
+        var complete = chunks.Count <= MaxChunks;
 
-        for (var i = 0; i < chunks.Count; i++)
+        for (var i = 0; i < chunks.Count && i < MaxChunks; i++)
         {
             var part = await RequestChunkAsync(chunks[i], targetLanguage, cancellationToken).ConfigureAwait(true);
             if (part is null)
@@ -164,25 +168,25 @@ public sealed class TranslationClient
     /// <summary>逐段走端点回退链（每个端点各自记冷却）。</summary>
     private async Task<string?> RequestChunkAsync(string text, string targetLanguage, CancellationToken cancellationToken)
     {
-        if (DateTimeOffset.UtcNow >= _gtxCooldownUntil)
+        if (_clock.GetUtcNow() >= _gtxCooldownUntil)
         {
             var viaGtx = await TryGtxAsync(text, targetLanguage, cancellationToken).ConfigureAwait(true);
             if (viaGtx is not null) return viaGtx;
         }
 
-        if (DateTimeOffset.UtcNow >= _bingCooldownUntil)
+        if (_clock.GetUtcNow() >= _bingCooldownUntil)
         {
             var viaBing = await TryBingAsync(text, targetLanguage, cancellationToken).ConfigureAwait(true);
             if (viaBing is not null) return viaBing;
         }
 
-        if (DateTimeOffset.UtcNow >= _dictCooldownUntil)
+        if (_clock.GetUtcNow() >= _dictCooldownUntil)
         {
             var viaDict = await TryDictChromeAsync(text, targetLanguage, cancellationToken).ConfigureAwait(true);
             if (viaDict is not null) return viaDict;
         }
 
-        if (DateTimeOffset.UtcNow >= _myMemoryCooldownUntil)
+        if (_clock.GetUtcNow() >= _myMemoryCooldownUntil)
         {
             var viaMyMemory = await TryMyMemoryAsync(text, targetLanguage, cancellationToken).ConfigureAwait(true);
             if (viaMyMemory is not null) return viaMyMemory;
@@ -220,13 +224,7 @@ public sealed class TranslationClient
 
             using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(true);
 
-            if (response.StatusCode is System.Net.HttpStatusCode.TooManyRequests
-                or System.Net.HttpStatusCode.Forbidden)
-            {
-                _bingCooldownUntil = DateTimeOffset.UtcNow.AddMinutes(10);
-                _log?.Invoke($"翻译端点 bing 限流（{(int)response.StatusCode}）");
-                return null;
-            }
+            if (IsBingRateLimited(response)) return null;
 
             if (!response.IsSuccessStatusCode)
             {
@@ -254,7 +252,7 @@ public sealed class TranslationClient
                 ? Normalize(textElement.GetString() ?? string.Empty)
                 : null;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -265,10 +263,20 @@ public sealed class TranslationClient
         }
     }
 
+    private bool IsBingRateLimited(HttpResponseMessage response)
+    {
+        if (response.StatusCode is not (System.Net.HttpStatusCode.TooManyRequests or System.Net.HttpStatusCode.Forbidden))
+            return false;
+
+        _bingCooldownUntil = _clock.GetUtcNow().AddMinutes(10);
+        _log?.Invoke($"翻译端点 bing 限流（{(int)response.StatusCode}）");
+        return true;
+    }
+
     /// <summary>抓取/刷新 Bing 的临时令牌；失败返回 false。</summary>
     private async Task<bool> EnsureBingTokenAsync(CancellationToken cancellationToken)
     {
-        if (_bingToken is not null && DateTimeOffset.UtcNow < _bingTokenExpires) return true;
+        if (_bingToken is not null && _clock.GetUtcNow() < _bingTokenExpires) return true;
 
         if (!TryReserveRequest()) return false;
 
@@ -278,6 +286,7 @@ public sealed class TranslationClient
             request.Headers.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
 
             using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(true);
+            if (IsBingRateLimited(response)) return false;
             if (!response.IsSuccessStatusCode) return false;
 
             var html = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(true);
@@ -297,16 +306,16 @@ public sealed class TranslationClient
             // abuse 数组第三项是有效毫秒数（通常 600000），留 60 秒余量
             if (long.TryParse(abuse.Groups[3].Value, out var lifetimeMs) && lifetimeMs > 60000)
             {
-                _bingTokenExpires = DateTimeOffset.UtcNow.AddMilliseconds(lifetimeMs - 60000);
+                _bingTokenExpires = _clock.GetUtcNow().AddMilliseconds(lifetimeMs - 60000);
             }
             else
             {
-                _bingTokenExpires = DateTimeOffset.UtcNow.AddMinutes(8);
+                _bingTokenExpires = _clock.GetUtcNow().AddMinutes(8);
             }
 
             return true;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
@@ -331,7 +340,7 @@ public sealed class TranslationClient
         var url = $"{GtxEndpoint}?client=gtx&sl=auto&tl={Uri.EscapeDataString(targetLanguage)}"
                   + $"&dt=t&q={Uri.EscapeDataString(text)}";
 
-        var json = await GetJsonAsync(url, ct: cancellationToken, limitRef: () => _gtxCooldownUntil = DateTimeOffset.UtcNow.AddMinutes(10), endpointName: "gtx")
+        var json = await GetJsonAsync(url, ct: cancellationToken, limitRef: () => _gtxCooldownUntil = _clock.GetUtcNow().AddMinutes(10), endpointName: "gtx")
             .ConfigureAwait(true);
 
         if (json is null) return null;
@@ -367,7 +376,7 @@ public sealed class TranslationClient
         var url = $"{DictEndpoint}?client=dict-chrome-ex&sl=auto&tl={Uri.EscapeDataString(targetLanguage)}"
                   + $"&q={Uri.EscapeDataString(text)}";
 
-        var json = await GetJsonAsync(url, ct: cancellationToken, limitRef: () => _dictCooldownUntil = DateTimeOffset.UtcNow.AddMinutes(10), endpointName: "dict-chrome-ex")
+        var json = await GetJsonAsync(url, ct: cancellationToken, limitRef: () => _dictCooldownUntil = _clock.GetUtcNow().AddMinutes(10), endpointName: "dict-chrome-ex")
             .ConfigureAwait(true);
 
         if (json is null) return null;
@@ -384,7 +393,7 @@ public sealed class TranslationClient
             {
                 if (element.ValueKind == JsonValueKind.String)
                 {
-                    builder.Append(element.GetString());
+                    return Normalize(element.GetString() ?? string.Empty);
                 }
                 else if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0
                          && element[0].ValueKind == JsonValueKind.String)
@@ -418,10 +427,10 @@ public sealed class TranslationClient
             var url = $"{MyMemoryEndpoint}?q={Uri.EscapeDataString(part)}"
                       + $"&langpair={GuessSourceLanguage(part)}|{Uri.EscapeDataString(targetLanguage)}";
 
-            var json = await GetJsonAsync(url, ct: cancellationToken, limitRef: () => _myMemoryCooldownUntil = DateTimeOffset.UtcNow.AddMinutes(10), endpointName: "mymemory")
+            var json = await GetJsonAsync(url, ct: cancellationToken, limitRef: () => _myMemoryCooldownUntil = _clock.GetUtcNow().AddMinutes(10), endpointName: "mymemory")
                 .ConfigureAwait(true);
 
-            if (json is null) return builder.Length > 0 ? Normalize(builder.ToString()) : null;
+            if (json is null) return null;
 
             try
             {
@@ -430,7 +439,7 @@ public sealed class TranslationClient
                     || !data.TryGetProperty("translatedText", out var translated)
                     || translated.ValueKind != JsonValueKind.String)
                 {
-                    return builder.Length > 0 ? Normalize(builder.ToString()) : null;
+                    return null;
                 }
 
                 var piece = System.Net.WebUtility.HtmlDecode(translated.GetString() ?? string.Empty);
@@ -440,16 +449,17 @@ public sealed class TranslationClient
                     || piece.Contains("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase)
                     || piece.Contains("QUOTA", StringComparison.OrdinalIgnoreCase))
                 {
-                    _myMemoryCooldownUntil = DateTimeOffset.UtcNow.AddMinutes(10);
+                    _myMemoryCooldownUntil = _clock.GetUtcNow().AddMinutes(10);
                     _log?.Invoke($"MyMemory 不可用：{piece[..Math.Min(80, piece.Length)]}");
-                    return builder.Length > 0 ? Normalize(builder.ToString()) : null;
+                    return null;
                 }
 
+                if (string.IsNullOrWhiteSpace(piece)) return null;
                 builder.Append(piece);
             }
             catch
             {
-                return builder.Length > 0 ? Normalize(builder.ToString()) : null;
+                return null;
             }
         }
 
@@ -462,7 +472,7 @@ public sealed class TranslationClient
     /// </summary>
     private bool TryReserveRequest()
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _clock.GetUtcNow();
 
         lock (_requestTimes)
         {
@@ -553,7 +563,7 @@ public sealed class TranslationClient
 
             return await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }

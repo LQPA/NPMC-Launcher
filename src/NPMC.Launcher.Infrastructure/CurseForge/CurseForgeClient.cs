@@ -165,18 +165,21 @@ public sealed class CurseForgeClient
         return true;
     }
 
-    public static bool TryResolveApiKey(out string? apiKey, out string? problem)
+    public static bool TryResolveApiKey(out string? apiKey, out string? problem) =>
+        TryResolveApiKey(Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable),
+            CurseForgeKeyStore.Default, out apiKey, out problem);
+
+    internal static bool TryResolveApiKey(string? raw, CurseForgeKeyStore store,
+        out string? apiKey, out string? problem)
     {
         apiKey = null;
         problem = null;
-
-        var raw = Environment.GetEnvironmentVariable(ApiKeyEnvironmentVariable);
 
         if (string.IsNullOrWhiteSpace(raw))
         {
             try
             {
-                raw = CurseForgeKeyStore.Default.Load();
+                raw = store.Load();
             }
             catch
             {

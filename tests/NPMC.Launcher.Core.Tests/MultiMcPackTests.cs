@@ -139,7 +139,7 @@ public class MultiMcPackTests
     }
 
     [Fact]
-    public void Installer_extracts_payload_and_skips_launcher_metadata()
+    public async Task Installer_extracts_payload_and_skips_launcher_metadata()
     {
         var root = CreateTempRoot();
         try
@@ -168,10 +168,8 @@ public class MultiMcPackTests
             };
 
             var target = Path.Combine(root, "instance");
-            var result = ModpackInstaller
-                .ExtractPackedPayloadAsync(plan, plan.PackedPayload!, target, null, default)
-                .GetAwaiter()
-                .GetResult();
+            var result = await ModpackInstaller
+                .ExtractPackedPayloadAsync(plan, plan.PackedPayload!, target, null, default);
 
             Assert.Equal(2, result.OverrideFiles);
             Assert.Empty(result.Failures);
@@ -187,7 +185,7 @@ public class MultiMcPackTests
     }
 
     [Fact]
-    public void Installer_refuses_entries_that_escape_the_instance_directory()
+    public async Task Installer_refuses_entries_that_escape_the_instance_directory()
     {
         var root = CreateTempRoot();
         try
@@ -210,10 +208,8 @@ public class MultiMcPackTests
             };
 
             var target = Path.Combine(root, "instance");
-            var result = ModpackInstaller
-                .ExtractPackedPayloadAsync(plan, plan.PackedPayload!, target, null, default)
-                .GetAwaiter()
-                .GetResult();
+            var result = await ModpackInstaller
+                .ExtractPackedPayloadAsync(plan, plan.PackedPayload!, target, null, default);
 
             Assert.Single(result.Failures);
             Assert.False(File.Exists(Path.Combine(root, "evil.txt")));
