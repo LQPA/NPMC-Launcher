@@ -327,5 +327,5 @@ else {
 }
 
 Write-Host ""
-Write-Host "首次启动会在 exe 同目录下建立 runtime\、instances\ 等目录，因此要放在可写位置" -ForegroundColor DarkGray
+Write-Host "全新便携布局会在 exe 旁建立 data\ 和 minecraft\，请放在可写位置" -ForegroundColor DarkGray
 Write-Host "（推荐 %LOCALAPPDATA%\NPMC Launcher，不要直接放 Program Files）。" -ForegroundColor DarkGray

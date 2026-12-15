@@ -1,67 +1,23 @@
-# NPMC Launcher 架构大纲
+# NPMC Launcher 架构
 
-> 非官方第三方 Minecraft: Java Edition 启动器 · C# / .NET 8 / Avalonia
-> 定位：**个人自用、不公开发布**。这个定位决定了绝大部分合规负担可以省去，
-> 但"不得绕过身份验证"和"不分发游戏本体"这两条是架构上的硬约束。
-
-本文档中标注 **【实测】** 的结论都经过真实请求验证，不是推断。
-
----
+面向 Windows 的非官方 Minecraft Java 版启动器，使用 C#、.NET 8 和 Avalonia 11。本文以 2026-12-16 工作区为准。构建步骤见 [README](../README.md#build-on-windows)，分项验收和未验证项见 [会话清单](TODO.md)。
 
 ## 1. 目标与边界
 
-| 项 | 定版 |
+启动器根据版本元数据安装游戏，管理实例、账号和内容，生成启动计划并跟踪 Java 进程。分发材料包含启动器、许可与对应源码，不含游戏本体或个人数据。离线模式保留，服务器的在线验证策略不变。P2P 暂停开发，未纳入解决方案和公开构建。
+
+## 2. 分层与入口
+
+| 工程 | 主要职责 |
 |---|---|
-| 平台 | Windows only |
-| 运行时 | .NET 8 (LTS)，`net8.0` / `net8.0-windows` |
-| UI | Avalonia 11 + MVVM（CommunityToolkit.Mvvm） |
-| 分发 | **不分发**。仅本机使用 |
-| 账号 | 离线优先；正版登录受外部审批阻塞（见 §9） |
-| 游戏本体 | **永不打包**。运行时按 manifest 下载 |
-| 便携性 | 根目录全部相对推导，整个文件夹可整体迁移 |
+| [App](../src/NPMC.Launcher.App/) | Avalonia 桌面入口。`MainWindow.axaml` 使用编译绑定，窗口负责对话框和交互，视图模型维护命令、选中状态与属性通知。 |
+| [Cli](../src/NPMC.Launcher.Cli/Program.cs) | `npmc` 解析参数，执行安装、实例管理、账号、启动与诊断命令，独立处理输出和退出码。 |
+| [Core](../src/NPMC.Launcher.Core/) | 版本模型、规则、路径、实例与账号目录、启动计划。 |
+| [Infrastructure](../src/NPMC.Launcher.Infrastructure/) | HTTP、安装器、运行时、Modrinth、CurseForge、整合包、认证、持久化及进程管理。 |
 
----
+App 与 CLI 都通过 Infrastructure 使用 Core 能力。[主窗口视图模型](../src/NPMC.Launcher.App/ViewModels/) 的构造函数初始化命令。`Instances` 负责实例操作，`Accounts` 与 `Settings` 管理账号和设置，`ContentViews` 等分部类管理内容，`Launch` 处理启动和退出，`Diagnostics` 展示并导出诊断。目录复制规则由 `InstanceStorage` 实现。
 
-## 2. 分层与工程结构
-
-```
-NPMC-Launcher\
-├─ NPMC.Launcher.sln
-├─ Directory.Build.rsp           # -maxcpucount:1（本机 SDK 必需，见 §11）
-├─ build.ps1                     # 构建入口，已固化上述参数
-├─ docs\
-│  └─ architecture.md            # 本文档
-├─ src\
-│  ├─ NPMC.Launcher.Core\            ← 纯领域，零第三方依赖
-│  │  ├─ Models\VersionJson.cs       # 版本元数据模型 + arguments 多态转换器
-│  │  ├─ Rules\RuleEvaluator.cs      # rules 求值 + OsInfo + FeatureSet
-│  │  ├─ Paths\LauncherPaths.cs      # 全部路径从根目录推导
-│  │  └─ Launch\LaunchPlan.cs        # classpath / 参数展开 / LaunchPlan
-│  ├─ NPMC.Launcher.Infrastructure\  ← 实现层
-│  │  ├─ Http\HttpFileDownloader.cs             # SHA1 + 原子落盘 + 跳过已存在
-│  │  ├─ Minecraft\VersionManifestSource.cs     # 版本清单 / 版本 JSON
-│  │  └─ Runtime\MojangRuntimeInstaller.cs      # Mojang 官方 JRE 安装器
-│  ├─ NPMC.Launcher.Cli\             ← 命令行探针（M0 工具）
-│  │  └─ Program.cs                  # probe / install / runtime / launch
-│  └─ NPMC.Launcher.App\             ← Avalonia 前端（占位，待接入）
-└─ tests\
-   └─ NPMC.Launcher.Core.Tests\      ← 单元测试（xunit，50 个用例）
-```
-
-**依赖方向严格单向**：`App → Infrastructure → Core`，`Cli → Infrastructure → Core`。
-Core 不引用任何外部包，也不做 I/O。
-
-### 构建状态
-
-| 工程 | 构建 | 说明 |
-|---|---|---|
-| Core | ✅ | 0 警告 0 错误 |
-| Infrastructure | ✅ | 0 警告 0 错误 |
-| Cli | ✅ | 0 警告 0 错误，已实测联网跑通 |
-| App | ✅ | 占位入口；接入 Avalonia 需联网 restore |
-| Tests | ✅ | 50 个用例全部通过，含真实 1.20.1 元数据回归测试 |
-
----
+[App 测试](../tests/NPMC.Launcher.App.Tests/) 覆盖视图模型与命令，[Core 测试](../tests/NPMC.Launcher.Core.Tests/) 也覆盖基础设施及发布规则。[Windows 工作流](../.github/workflows/windows.yml) 对整个解决方案执行 Release 构建和测试。真实登录、进入游戏与候选包启动需单独验收。
 
 ## 3. 核心域模型
 
@@ -87,10 +43,9 @@ RuntimeComponent name, platform, version, manifestUrl, manifestSha1, manifestSiz
 
 ---
 
-## 4. 已实测的关键事实（设计依据）
+## 4. 历史实验（2026 年 10 月）
 
-这些数字和结论都是实测得到的，是后续所有实现的基准。
-
+以下记录保留当时的元数据、网络环境和设计推论。耗时与重定向只代表当次观测，现行下载策略见第 5 节。
 ### 4.1 1.20.1 元数据【实测】
 
 | 项 | 值 |
@@ -193,49 +148,18 @@ BMCLAPI 拓扑（实测）：
    判断规则是否生效要看实测延迟，或代理软件的连接日志。`npmc doctor` 会同时打印
    "系统解析（可能是 fake-IP）"与"公共 DoH 解析（真实 A 记录）"以便对照。
 
-**因此不要把下载源写死**：`MirrorRouter` 只负责候选排序，真正的选择应交给运行时的
-连通性自测（`MirrorProbe`）—— 这样 TUN 开关、所在地区、运营商差异都不需要在代码里预判。
-
-**三条由此产生的架构约束：**
-1. 下载器核心能力是"URL 重写 **+ 跟随重定向**"，不是纯字符串替换
-2. 签名 URL 带 `s=`(签名) `e=`(过期)，**绝不能持久化**；断点续传按"已完成字节数"恢复，不按 URL
-3. 资源要分两类：**可镜像**（manifest / version json / libraries / assets / assetIndex）与**必须官方**（log4j 配置）
-
----
-
 ## 5. 下载子系统
 
-```
-DownloadTask   url → 目标路径, 期望 sha1, 期望 size, 优先级
-MirrorRouter   官方 URL → 镜像入口 URL（按用户偏好排序，可回退）
-HttpFileDownloader.EnsureAsync(url, dest, sha1)
-                ├─ 已存在且 SHA1 匹配 → 跳过（返回 false）
-                ├─ 下载到 <dest>.tmp
-                ├─ 校验 SHA1，不符则删除并抛错
-                └─ File.Move(tmp, dest, overwrite)   ← 原子落盘
-```
+[HTTP 实现](../src/NPMC.Launcher.Infrastructure/Http/) 按一次游戏安装组织请求。
 
-- 并发：`SemaphoreSlim`，默认 12（JRE 实测 403 文件）
-- 重试：建议 3 次指数退避
-- 进度：**双维度（字节优先）**
-- 限流：**按最终域名**限流，不是按 `bmclapi2`（真实压力落在 CERNET / 签名节点 / piston-data）
-
----
+1. `GameDownloadSession` 让客户端、库、日志配置和资源索引共享请求额度。资源对象等待索引。`AdaptiveRequestGate` 在 429、503 或短时连续网络错误后降低并发，成功后逐步恢复。
+2. 新配置默认官方源，允许选择 BMCLAPI 或智能模式，失败回退单独配置。智能模式下元数据走官方，`SmartSourcePolicy` 对需要下载且有哈希的文件按主机探测，结合实际传输结果选择来源，失败时冷却。可选本地复用要求 SHA-1 匹配。
+3. `HttpFileDownloader` 使用临时文件，按预期哈希校验后替换目标。游戏文件跨候选源最多尝试三次，取消会停止重试。已知大小和 SHA-1 的合格大文件可分片，单文件最多占四个请求名额。`cache/tmp/ranges` 保存已完成分片，不支持 Range 时回退整文件下载。
+4. `TransferCounters` 记录传输量，失败尝试读到的正文也计入。缓存命中、探测和外部安装器流量不计入。阈值和统计口径见 [下载说明](../README.md#download-performance)。
 
 ## 6. 启动流水线
 
-```
-1. 解析版本 JSON（沿 inheritsFrom 合并 —— Forge/Fabric 需要，原版不需要）
-2. rules 求值 → 过滤 libraries 与 arguments
-3. 增量校验并补全文件（走下载器）
-4. natives 目录：新建空目录即可
-   （现代版本无 natives 字段；-Djava.library.path 必须指向存在的目录，
-     LWJGL 运行时自行解压到 -Dorg.lwjgl.system.SharedLibraryExtractPath）
-5. 选 Java：runtime\ <javaVersion.component> \bin\java.exe → 实例覆盖 → 系统探测
-6. 组装 classpath：client jar 放最前 + 生效库
-7. 模板替换 → JVM 参数 + mainClass + 游戏参数
-8. 启动进程（ProcessStartInfo.ArgumentList，不要手拼字符串）
-```
+安装阶段负责准备版本、依赖和运行时。启动时根据实例布局和版本继承关系确定游戏目录与客户端，解析 Java、内存和账号，按规则筛选库并展开参数。[启动计划](../src/NPMC.Launcher.Core/Launch/LaunchPlan.cs) 与 [进程执行](../src/NPMC.Launcher.Infrastructure/Launch/GameLauncher.cs) 分离。App 可归档启动日志、显示失败诊断，进程退出后恢复界面状态。安装成功与实际进入游戏分开记录。
 
 ### rules 求值语义（最容易写错的地方）
 
@@ -246,7 +170,7 @@ HttpFileDownloader.EnsureAsync(url, dest, sha1)
 4. `os.version` 是**正则**（`^10\.` 匹配 `10.0`），不是等值比较
 5. `features` 里为 `true` 的键必须被 FeatureSet 启用
 
-### 占位符全集
+### 常用占位符
 
 `${auth_player_name}` `${version_name}` `${game_directory}` `${assets_root}`
 `${assets_index_name}` `${auth_uuid}` `${auth_access_token}` `${clientid}`
@@ -261,7 +185,7 @@ HttpFileDownloader.EnsureAsync(url, dest, sha1)
 > `-DignoreList`）。这两个占位符 2026-10-26 才真正在 `ArgumentBuilder.CreateDefault` 里设上 ——
 > 在那之前文档列了、代码没设，表现是 Forge 装好了也起不来（JVM 收到字面量 `${...}`）。
 
-### 关键实现细节
+### 进程参数传递示意
 
 ```csharp
 var psi = new ProcessStartInfo(javaPath)
@@ -284,9 +208,9 @@ foreach (var a in plan.ToProcessArguments()) psi.ArgumentList.Add(a);
 
 | 级别 | gameDir | mods / 资源包 / 光影 / 存档 | versions / libraries / assets |
 |---|---|---|---|
-| 无隔离 `None` | 启动器根目录 | 共享 | 共享 |
+| 无隔离 `None` | 游戏根目录 | 共享 | 共享 |
 | **版本隔离 `Version`（默认）** | `instances\<Id>\` | **独立** | 共享 |
-| 完全隔离 `Full` | `instances\<Id>\` | 独立 | **独立**（整个实例可单独拷走） |
+| 完全隔离 `Full` | `instances\<Id>\` | 独立 | **独立** |
 
 ### 实现结构
 
@@ -301,18 +225,12 @@ foreach (var a in plan.ToProcessArguments()) psi.ArgumentList.Add(a);
 | `Infrastructure/Storage/AtomicFile.cs` | 临时文件 + rename 的原子写入 |
 
 ### 关键设计点
-
-- **`LauncherPaths` 有两个根**：`Root`（runtime、instances 固定在此）与 `SharedRoot`
-  （versions / libraries / assets 的根）。`InstanceLayout.Paths` 按隔离级别设置 `SharedRoot`，
-  于是"完全隔离"只改一处就能把库与资源搬进实例目录。
-- **`OwnsGameDirectory` 是删除的安全闸**：无隔离实例的游戏目录就是启动器根目录，
-  必须拒绝删除。CLI 里 `instance remove --delete-files` 会检查它，并且再校验目标路径
-  确实位于 `instances\` 之下。
+- `Root` 放配置和日志，`GameRoot` 放 runtime、instances，`SharedRoot` 放 versions、libraries、assets。完全隔离只把 `SharedRoot` 指向实例目录。
+- `OwnsGameDirectory` 决定能否删除游戏目录。无隔离实例共享游戏根，移除记录时必须保留共享文件。
+- 从无隔离迁移到版本隔离时，主窗口先预览再确认。复制保留共享源，相同内容复用，冲突停止。详见 [迁移测试](../tests/NPMC.Launcher.App.Tests/IsolationMigrationTests.cs)。
 - **`instances.json` 可手改**：缩进 + 枚举写成字符串 + 中文不转义（`UnsafeRelaxedJsonEscaping`）。
 - **列表顺序 = `SortIndex` → 名称**：`SortIndex` 由界面拖动写入（0..n-1），旧数据全为 0 时
-  等价于"按名称排序"；新建实例在已有显式顺序时取 `max+1` 排到最后。
-  拖动的实现细节（ListBoxItem 会吃掉 PointerPressed、必须用 Tunnel 接管；
-  用实时 `ObservableCollection.Move` 而不是 OLE 拖放）见 handoff 10.6。
+  按名称排序。
 - **Id 就是实例目录名**：改名会同时改显示名与目录（`InstanceCatalog.Relocate` +
   `Directory.Move`，失败回滚）；纯改显示名的旧行为已废弃，旧数据里"名字与目录不一致"的实例，
   再保存一次同名即可把目录同步过去。
@@ -325,262 +243,57 @@ foreach (var a in plan.ToProcessArguments()) psi.ArgumentList.Add(a);
 `mods` / `resourcepacks` / `shaderpacks` / `saves` / `config` / `logs` / `crash-reports`
 全部由 `InstanceLayout` 推导，UI 侧「打开文件夹」直接取这些属性。
 
-### CLI
 
-```
-npmc instance list
-npmc instance create <名字> --version <版本> [--isolation none|version|full]
-npmc instance paths  <Id>
-npmc instance remove <Id> [--delete-files]
-npmc launch <版本> --instance <Id>
-```
+## 8. 设置与持久化
 
----
+[LauncherSettings](../src/NPMC.Launcher.Core/Settings/LauncherSettings.cs) 定义全局默认值。[存储层](../src/NPMC.Launcher.Infrastructure/Storage/) 使用 JSON 存储和临时文件替换。以下路径相对 `Root`。
 
-## 8. 设置项（两级继承，已实现）
-
-**全局**放在 `<root>\settings.json`（`JsonSettingsStore`，原子写入）。界面入口是左侧「设置」，
-CLI 是 `npmc settings show` / `npmc settings set <键> <值>`。
-
-| 项 | 字段 | 生效时机 |
-|---|---|---|
-| 首选下载源 | `PreferredSource`（Official / Bmclapi） | 每次建安装器时读 → 立即生效 |
-| 镜像地址 / 失败回退 | `BmclapiBaseUrl` / `AllowSourceFallback` | 同上 |
-| 并发下载 | `DownloadConcurrency`（1–64） | 同上；预下载 Java 运行时也用它 |
-| 请求超时 | `HttpTimeoutSeconds`（30–3600 秒） | **启动时**建 HttpClient 时设定 → 重启生效 |
-| 代理 | `HttpProxy`（如 `http://127.0.0.1:7890`；空 = 直连） | **启动时** → 重启生效 |
-| 默认内存 | `DefaultMemoryMb` | 新建实例的初始内存；实例内存 ≤0 时也是启动兜底 |
-| 全局默认 Java | `DefaultJavaPath` | 启动计划：实例 JavaPath → 实例 JavaComponent → 全局默认 → 版本元数据 |
-| 语言 | `Language` | 目前只影响 Modrinth 描述的翻译语种；界面文案未抽，只有简体中文 |
-
-实例级设置（`instances.json`）覆盖内存 / 窗口 / Java / 额外 JVM 参数；两侧各写各的文件，互不覆盖。
-
-界面约定：**改一项立刻存**（没有"保存"按钮，文件只有几 KB），底部显示"已保存 · 时间"；
-另有「恢复默认」「打开设置文件所在目录」。代理与超时在控件下方明确写"重启后生效"，
-不要假装能热切换 —— HttpClient 建好之后改不了这两项。
-
-`--exercise-global-settings` 会走一遍：读文件 → 改字段 → 落盘 → 直接读文件核对 →
-验证全局默认 Java 进了启动计划 → **把原设置写回去**（诊断不该改掉用户的配置）。
-
----
-
-## 8.5 离线账号（已实现）
-
-| 文件 | 职责 |
+| 文件 | 内容 |
 |---|---|
-| `Core/Accounts/PlayerAccount.cs` | 账号模型 + 离线 UUID（MD5 + UUID v3/variant） |
-| `Core/Accounts/AccountCatalog.cs` | 增删改查、用户名唯一校验（纯逻辑，无 I/O） |
-| `Core/Abstractions/IAccountStore.cs` | 持久化抽象 |
-| `Infrastructure/Storage/JsonAccountStore.cs` | `<root>\accounts.json`，原子写入、可手改 |
+| `settings.json` | 下载源、回退、并发、复用目录、代理、超时、默认账号、Java、内存和隔离等。新配置并发 32，可设 1–64。下载设置在下次安装时使用，代理和超时更改需重启。 |
+| `instances.json` | 实例 ID、显示名、排序、版本、隔离与实例设置。可分别指定 Java、内存、窗口和额外 JVM 参数。 |
+| `accounts.json` | 账号档案，令牌另存。 |
 
-- **启动时的账号解析**：`instance.Settings.AccountId` → `settings.json` 的 `DefaultAccountId`
-  → 账号列表第一个；都没有时用 `Player` 兜底，不阻断启动。
-- 解析出的账号交给 `GameLauncher.Prepare(..., account)`，由
-  `LaunchContext.Offline(username, uuid)` 填入 `${auth_player_name}` / `${auth_uuid}`；
-  `user_type=legacy`、`access_token` 为占位值（离线不需要真令牌）。
-- 账号 Id 是随机 GUID（不是用户名），改用户名只重算 UUID、不破坏实例的 `AccountId` 引用；
-  删除账号时如果它正好是全局默认，会同时清空 `settings.json` 里的 `DefaultAccountId`。
-- 新建账号是"空档案 → 填表 → 自动落盘"：草稿只存在内存里（`IsCreatingAccount`），
-  用户名合法后延迟 700ms 自动写入 `accounts.json`；空名取消/离开页面不会产生账号。
-- 皮肤字段：`Skin`（Steve/Alex/Custom/MojangName）、`SkinPath`（`<root>\cache\skins\*.png`）、
-  `SkinModel`（classic/slim）。`MojangSkinClient` 走
-  `api.mojang.com/users/profiles/minecraft/{name}` → `sessionserver.../profile/{id}`
-  → 解码 textures 属性 → 下载皮肤 PNG。离线客户端不会自动用这些皮肤，
-  进游戏显示仍需皮肤站 / 模组（authlib-injector 后续接入）。
-- 微软 / authlib-injector 的令牌不会写进 `accounts.json`；后续接它们时单独存受保护位置。
+## 9. 账号与皮肤
 
-### 8.6 离线皮肤 javaagent（已实现，原型）
+- 离线账号或默认 Player 可离线启动。没有已保存的微软游戏档案时，App 和 CLI 按同一数据根的偏好显示正版提示。勾选“下次不再提示”并继续才保存，取消或关闭不会保存。已有档案免提示不能证明当前权益。
+- [微软登录](../src/NPMC.Launcher.Infrastructure/Auth/) 使用设备码授权，依次获取 Xbox Live、XSTS 和 Minecraft 会话，检查权益并读取档案。账号页支持登录和取消。刷新令牌由 [MicrosoftTokenStore](../src/NPMC.Launcher.Infrastructure/Accounts/MicrosoftTokenStore.cs) 使用当前 Windows 用户的 DPAPI 加密，保存在 `microsoft-tokens/<账号 ID>.bin`。复制文件到另一用户环境后可能需要重新登录。
+- CurseForge 优先读取 `CURSEFORGE_API_KEY`，命中时保留原文件。否则读取 `%APPDATA%\NPMC-Launcher\curseforge.key`，旧明文密钥在读取时迁移至 DPAPI。分享日志前仍要检查脱敏结果。
+- 微软账号使用在线档案，离线皮肤按版本选择兼容方案。四个内嵌 JAR 的构建依赖见 README，实测范围见 [皮肤兼容性](skin-compatibility.md)。
 
-| 文件 | 职责 |
+**历史记录。** 2026-10-27 的设备码探针曾跑通至游戏档案，早期审批问题已解除。会话 03 用模拟响应和测试凭据验收登录、刷新与本地退出，未重做真实授权。
+
+## 10. 数据根与便携布局
+
+[App](../src/NPMC.Launcher.App/App.axaml.cs) 通过 [LauncherRoot](../src/NPMC.Launcher.App/LauncherRoot.cs) 解析目录，再由 [LauncherPaths](../src/NPMC.Launcher.Core/Paths/LauncherPaths.cs) 决定布局。
+
+| 入口 | 路径选择与布局 |
 |---|---|
-| `Infrastructure/Skins/SkinAgentProvider.cs` | 判断 authlib 版本、解出内嵌 agent、拼 `-javaagent` 参数 |
-| `Infrastructure/Skins/Agent/nmpc-skin-agent.jar` | 含 ASM 的 agent（由 `tools/skin-agent/build.ps1` 生成） |
-| `tools/skin-agent/src/nmpc/skin/*.java` | 本地皮肤 API、环境注入、`getTextures` 替换 |
+| 主窗口显式指定 | `--root` 优先于 `NPMC_ROOT`。三个根均指向指定目录。`--no-remember` 可阻止写入 `%APPDATA%\NPMC-Launcher\last-root.txt`。 |
+| 主窗口未指定 | exe 旁已有 data 或 minecraft 时优先用 exe 目录，否则用仍存在的记忆目录，最后回到 exe 目录。新布局为 `data/` 存配置、缓存和日志，`minecraft/` 存游戏文件。发现旧布局标记（如顶层 settings.json 或 instances）时沿用单根，不自动搬迁。 |
+| CLI | `--root` 或 CLI 程序所在目录，使用单根。与主窗口共用测试数据时，两边显式指定相同的单根目录。 |
+| App 无窗口清单 | [InstanceDump](../src/NPMC.Launcher.App/InstanceDump.cs) 在 Avalonia 初始化前执行，解析根后调用 `Portable`，同样识别旧布局。 |
 
-- 只劫持 `minecraft.api.session.host`，auth/account/services 保持官方，在线功能不受影响。
-- 用 ASM 替换取皮肤入口（authlib 1~4 的 `getTextures`、6/7 的 `unpackTextures` 与
-  `SkinManager.get`），避免离线纹理的签名校验；纹理 URL 以 PNG 内容的 SHA-1 命名，
-  防止客户端按 URL 文件名缓存到旧皮肤。
-- Steve/Alex 从客户端 jar 的 `assets/.../player/{wide,slim}/` 取默认皮肤；自定义/同名正版用
-  `accounts.json` 里缓存的 PNG。
-- 两个 jar：legacy（Java 8，authlib 1~3，约 1.7.10~1.15.x）与 modern（Java 17+，authlib 4~7）；
-  26.3 的 authlib 10 暂不支持。效果只在客户端，服务器其他玩家仍需皮肤站/模组。
+## 11. 历史环境问题与排查线索
 
-## 9. 正版登录（受外部阻塞）
+早期受限工作区出现过并行构建失败、VSTest 无法打开父进程和临时目录不可写。当前入口使用 `Directory.Build.rsp` 和 README 的串行命令。首次还原需能读取 NuGet 配置并获取依赖。提交前核对忽略规则，游戏数据目录应锚定仓库根，避免误排除源码中的 Instances 和 Runtime。
 
-### 完整链路
+本机曾遇到低完整性目录中的 apphost 无法打开资源管理器、Java 无法写入 Fabric 缓存。开发启动与单文件解包见 [工具说明](../tools/README.md)。下方附录保存当时的排查过程。
 
-```
-1. Microsoft OAuth 2.0 设备码    login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode
-                                  scope = XboxLive.signin offline_access
-2. XBL 用户认证                  POST user.auth.xboxlive.com/user/authenticate
-3. XSTS 授权                     POST xsts.auth.xboxlive.com/xsts/authorize
-                                  RelyingParty = rp://api.minecraftservices.com/
-4. 换 Minecraft 令牌             POST api.minecraftservices.com/authentication/login_with_xbox
-5. 游戏所有权校验                GET  api.minecraftservices.com/entitlements/mcstore
-6. 账号档案                      GET  api.minecraftservices.com/minecraft/profile
-```
+## 12. 里程碑与验证边界
 
-### 已实测的配置陷阱【实测】
+| 阶段 | 当前实现 |
+|---|---|
+| M0–M2 | 启动计划、Java 运行时、原版安装、桌面启动和日志、下载源与窗口设置均已接入。下载 P0–P3 已完成。 |
+| M3 | 实例管理、三级隔离和共享数据迁移已实现。会话 02 在临时目录验证冲突和恢复。 |
+| M4 | Modrinth 搜索、依赖安装和用户提供密钥的 CurseForge 接入已实现。 |
+| M5 | 微软账号与离线账号均已接入，验证边界见第 9 节。 |
+| M6 | 支持 Fabric、Quilt、Forge 和 NeoForge 安装。会话 04 的启动记录按具体游戏和加载器版本列出。 |
+| M7 | 已有 Modrinth、CurseForge 和 MultiMC 系整合包导入代码，格式识别与具体包成功启动需分别验证。 |
 
-| 现象 | 原因 | 修法 |
-|---|---|---|
-| `AADSTS50059`（/common 无法确定租户） | 应用是单租户 | 改「受支持的帐户类型」为「任何 Entra ID 租户 + 个人 Microsoft 帐户」 |
-| `AADSTS700016`（/consumers 找不到应用） | 同上 | 同上 |
-| 改账户类型时报 `api.requestedAccessTokenVersion is invalid` | 个人账号只支持 v2 令牌 | 清单里 `requestedAccessTokenVersion` 改为 `2` |
-| `AADSTS70011`（scope 未在租户中配置） | **Xbox Live 不在「我的组织使用的 API」列表** | 见下 |
+后续候选包与发布检查见 [会话 08](TODO.md)。构建通过不代表已经签名或发布。
 
-### 当前阻塞点
-
-Microsoft 官方答复明确：**`XboxLive.signin` 权限只有在应用完成 Microsoft Partner Center 接入后才会出现在 API 列表里**。新建的个人租户中，「我的组织使用的 API」只有 10 项（IAM Supportability、Microsoft Graph、Azure Resource Manager 等），没有任何 Xbox 相关条目。
-
-因此门槛是两道：
-
-```
-① 拿到 XboxLive.signin 权限   ← 当前卡在这里（AADSTS70011）
-② login_with_xbox 被放行       ← 已有多起 403「Invalid app registration」报告
-```
-
-### 处置
-
-- 已提交 `aka.ms/AppRegInfo` 申请（每周审一次）
-- 代码侧把登录关在 `IAuthProvider` 接口后：`OfflineAuthProvider` 立刻可用，`MicrosoftAuthProvider` 待审批
-- **离线模式不调用任何 Minecraft Services API，也不使用该 client id**，因此在技术上完全独立
-- 硬红线：**不得用离线模式连接 online-mode 服务器**
-
-### 9.1 认证探针（2026-10-27）
-
-- `npmc auth microsoft [--client-id <id>] [--tenant consumers] [--no-browser]`
-  走完整设备码链路：devicecode → 轮询 token → XBL → XSTS →
-  `login_with_xbox` → entitlements → profile。
-- client id 从 `NPMC_MS_CLIENT_ID` 或 `--client-id` 读取，不硬编码；tenant 默认 `consumers`。
-- 令牌只留在进程内，不写盘；错误按阶段打印 HTTP 状态与响应体（含 AADSTS/XErr）。
-- 旧版 `login.live.com/oauth20_desktop.srf` 授权码流已被微软下线：
-  登录后跳到 `oauth20_desktop.srf?removed=true`，不要再使用。
-- PCL2 的微软登录也是设备码流；它的 `oauth20_remoteconnect.srf` 只是设备码的验证页，
-  client id 是构建时注入的私有值（开源版从 `PCL_MS_CLIENT_ID` 读取）。
-  因此“复刻 PCL2”仍需要自己的、具备 `XboxLive.signin` 的 client id，不能借用别人的。
-
-### 9.2 实测通过（2026-10-27）
-
-`npmc auth microsoft --client-id cb163b2f-828f-4355-b861-1341ee2153ce --tenant consumers`
-完整跑通：
-
-```
-devicecode → token → XBL → XSTS → login_with_xbox → entitlements → profile
-Minecraft  LQPA_ / 100303ffe5b74ef09becd74a2f1e54eb
-所有权     6 项
-```
-
-说明这个 Entra 应用（`NPMC Launcher`，所有 Microsoft 账户用户）已经具备
-`XboxLive.signin`，且 Mojang allow list 的 AppID 与它一致。剩余工作不是审批，
-而是把探针接成正式账号：设备码 UI、DPAPI 保存 refresh token、启动时使用
-Minecraft access token / UUID / name，并停止对正版账号注入离线皮肤 agent。
-
-### 9.3 正式账号接入（2026-10-27）
-
-- `AccountKind.Microsoft` 正式启用；同名离线账号**不覆盖**，
-  登录后另建一个微软账号（两者在列表/下拉里按类型区分）。
-  已有同 UUID 或同名微软账号时才更新那一个。
-- `MicrosoftAccountService`：
-  - 登录：`LoginAsync` 返回 profile + refresh token；
-  - 启动：`GetMinecraftAsync` 读 refresh token → 刷新 Microsoft token →
-    XBL/XSTS → 新的 Minecraft access token。
-- token 存储：`<root>\microsoft-tokens\<accountId>.bin`，
-  Windows DPAPI `CurrentUser` 加密；`accounts.json` 只有公开信息。
-- UI：账号页「微软正版登录」按钮 + 设备码面板（URL、code、取消、状态）。
-- 启动：微软账号使用 `LaunchContext.Online`（真实 access token / UUID / name），
-  **不注入**离线皮肤 agent；SkinPort 的本地 `cachedImages` 缓存会清掉，
-  让正版档案皮肤生效。
-- CLI：`npmc auth microsoft --save` 创建/升级账号并保存 token；
-  `npmc auth refresh <账号>` 只刷新并打印 profile，用于验证。
-- 已验证：DPAPI 往返、账号升级/UUID、探针全链路。正式 `--save` 登录还需
-  一次人工设备码授权（两次生成后 15 分钟内未完成，已过期）。
-
----
-
-## 10. 数据与配置（待实现）
-
-便携布局（默认，双击 exe 使用）：
-
-```
-<exe>\
-  data\                   启动器自身的配置/周边文件
-    settings.json         全局设置（只存相对路径与组件名）
-    instances.json        实例索引
-    accounts.json         账号
-    microsoft-tokens\     DPAPI 加密的 refresh token
-    cache\ logs\
-  minecraft\              我的世界文件
-    instances\
-    libraries\ versions\ assets\
-    runtime\               Java 运行时
-    launcher_profiles.json
-```
-
-`--root` / `NPMC_ROOT` 仍按旧式单根目录工作，用于诊断和自定义。
-`LauncherPaths.Portable(base)` **不会自动迁移**旧布局：只要根目录还检测到
-`settings.json/libraries/versions/instances` 等旧文件，就继续按旧根目录工作；
-只有全新目录才启用 `data + minecraft`，避免启动时搬动用户数据。
-写入一律走「临时文件 → `File.Replace`」，断电不损坏配置。
-
-写入一律走「临时文件 → `File.Replace`」，断电不损坏配置。
-
----
-
-## 11. 已知环境问题
-
-| 问题 | 现象 | 处置 |
-|---|---|---|
-| **并行 MSBuild 崩溃** | `dotnet build` 报「生成失败 / 0 错误」，无任何错误输出 | 必须 `-maxcpucount:1 -nodeReuse:false`；已写入 `Directory.Build.rsp` 与 `build.ps1` |
-| 执行策略禁止运行 .ps1 | 「未对文件进行数字签名」 | `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1` |
-| `dotnet new` 写用户目录被沙箱拦 | `.templateengine` 访问被拒 | 重定向 `DOTNET_CLI_HOME` / `NUGET_PACKAGES` 到工程内 |
-| 菱形项目引用还原失败 | 同一项目被直接与间接引用时还原失败 | Cli 只引用 Infrastructure，Core 走传递引用 |
-| NuGet 缓存空 | Avalonia / xunit 无法离线 restore | 需联网执行 restore |
-| **vstest testhost 崩溃** | `dotnet test` 直接中止，报 `Win32Exception (5): 拒绝访问`——testhost 在 `SetParentProcessExitCallback` 里无法 `OpenProcess` 父进程。**受限与提权两种模式下都复现（已实测）** | 用内置反射 runner 绕过 vstest：`dotnet build -p:SelfTestRunner=true` 后直接运行测试工程 exe。换到真实用户环境仍可用 `dotnet test` |
-| **`.gitignore` 大小写误伤源码** | `core.ignorecase=true` 时，为运行时数据写的 `instances/`、`runtime/` 会同时匹配源码目录 `Core/Instances/`、`Infrastructure/Runtime/`，把新文件静默排除在提交之外（已实际发生：`MojangRuntimeInstaller.cs` 从首次提交起就没进过仓库，导致远端工程一直编译不过） | 运行时数据模式必须**锚定到仓库根**：`/.data/` `/runtime/` `/instances/` …… 提交前用 `git status --ignored=matching -- src tests` 核对，只应看到 `bin/`、`obj/` |
-| **临时目录不完全可用** | 同一套测试在受限模式下 6/6 通过，在 `danger-full-access` 下 3/3 失败，报 `UnauthorizedAccessException`（在真实用户 `%TEMP%` 里建目录）；同样提权下 `npmc doctor` 又能成功建目录。**机制已确认**：受限模式的令牌是 Low（工作区被标 Low），而 `%TEMP%` 是 Medium —— Low 写 Medium 属于"向上写"，被 `NO_WRITE_UP` 拦；`npmc doctor` 只写自己目录，所以成功 | 结论不变：**测试与工具不要依赖 `%TEMP%`**。测试统一用测试程序集所在目录下的 `test-scratch/`（见 `TestTemp`）——构建产物已写进 bin，证明该目录必然可写 |
-| **`OpenProcess` 部分受限** | 受限模式下：对自身 PID 设置 `EnableRaisingEvents`、用 CIM 查父进程都返回"拒绝访问"，testhost 因此崩溃。提权后：**打开自身进程句柄恢复可用**，但 testhost 打开**父进程**句柄仍然失败 | 用 `npmc doctor` 实测当前环境（它直接报告"进程句柄 可用/被禁止"）。真实用户环境是 Medium 完整性，不受此限；本机已实测游戏进程的 `WaitForExitAsync` 在提权下可正常工作 |
-| **自建 apphost 被降权到 Low 完整性** | 双击或从任意终端启动 `NPMC.Launcher.App.exe`，进程令牌都是 `S-1-16-4096`（Low），即使父进程是 Medium 的 PowerShell 或 Explorer。Low 会**同时**禁掉 `SHOpenFolderAndSelectItems`（`0x80070005`）、ShellExecute（"拒绝访问"）和 explorer.exe（`0xC0000142`），于是"打开文件夹"必然失败。显式 `asInvoker` 清单、自签名证书**都改变不了**这一点 | 根因**不是清单**：Windows 创建进程时取「令牌级别」与「镜像文件标签」中较低者，而工作区被标成 Low 后，构建出来的 `NPMC.Launcher.App.exe` 文件本身带 Low 标签。`dotnet.exe` 在 `C:\Program Files` 下、没有 Low 标签，所以 `dotnet NPMC.Launcher.App.dll` 得到 Medium。修复：`icacls NPMC.Launcher.App.exe /setintegritylevel Medium`（重建后会再次继承 Low），或继续用 `launch.cmd` |
-| **未签名 exe 触发 SmartScreen** | 自建 exe 每次启动弹「Windows 已保护你的电脑」。自签名 + 导入受信任存储后，弹窗里的发行者由"未知发布者"变成证书名（说明签名链路有效），但**仍然拦截** —— SmartScreen 还有一层**信誉**判定，自签名证书永远拿不到信誉 | 自签名只能消除"未知发布者"，无法通过信誉检查。实际可用的做法是走 `dotnet` 宿主（`dotnet.exe` 已受信任），或每次点「仍要运行」；要真正发布则需 OV/EV 代码签名证书（EV 要企业资质） |
-| **Modrinth 禁止使用其品牌图形** | `modrinth/code` 的 `COPYING.md` 明确写着：未经 **Rinth, Inc.** 书面许可，禁止使用其品牌元素（"including but not limited to the wrench-in-labyrinth logo … and **any variations thereof**"），且 fork 仓库时必须删除这些资源。也就是说"改个颜色/做个单色版"同样不允许 | 界面里**不使用任何平台 logo**，改用填充色块 + 字母标识来源：`M`（绿 #2E7D46）/ `C`（红 #A93226）/ `?`（灰 #4D5560）。这属于指示性使用（说明文件来自哪个平台），不是商标性使用；需要官方 logo 只能向 Rinth 书面申请 |
-| **CurseForge 指纹的"空白"定义容易搞错** | CurseForge 用 MurmurHash2（seed=1），计算前跳过空白字符。但"空白"是 4 个还是 6 个字符，社区实现并不一致。**实测：只跳过 `\t \n \r 空格` 才与服务端一致**；多跳 `\v`(0x0B) `\f`(0x0C) 会让任何 jar 的指纹都算错 —— 因为二进制文件里这两个字节随机出现，第一次实测就因此全部未命中 | `MurmurHash2` 提供 `Standard` / `Extended` / `None` 三种过滤器，**默认 Standard**。`npmc mods cf-probe <文件>` 会把几种变体各发一次请求，用真实响应确认哪种被命中（诊断用，4 次请求） |
-| **PowerShell 双引号吃掉 CurseForge key** | CurseForge 的 API key 形如 `$2a$10$...`（bcrypt 格式）。用 `setx X "$2a$10$..."` 设置时，双引号里的 `$Jjcs...` 会被 PowerShell 当成变量展开成空串，key 被静默改坏；之后 .NET 只在发请求时抛 `Request headers must contain only ASCII characters`，完全指不到根因 | 用**单引号**：`setx CURSEFORGE_API_KEY '$2a$10$...'`，或 `[Environment]::SetEnvironmentVariable('CURSEFORGE_API_KEY','$2a$10$...','User')`。`CurseForgeClient.TryResolveApiKey` 会先剔除 BOM/零宽字符并校验 ASCII，遇到非 ASCII 直接给出"请用单引号"的提示 |
-
----
-
-## 12. 里程碑与状态
-
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| **M0** | 手工拼参数启动 1.20.1 | ✅ **参数链已验证**（64/65/12/26/无残留）；实际弹窗待本地跑 |
-| M0.5 | 内置 Java 运行时 | ✅ **下载/校验/运行/迁移全部验证** |
-| M1 | 原版安装 + 启动 + 日志窗口 | 🚧 Cli 已有 install / launch，UI 待接入 |
-| M2 | 镜像切换 + 内存/窗口设置 | ⏳ 参数层已就绪 |
-| M3 | 实例管理与三级隔离 | ✅ 模型 / 目录 / JSON 持久化 / CLI 均已完成，28 个相关测试通过 |
-| M4 | Modrinth 搜索与依赖安装 | ⏳ API 已核实 |
-| M5 | 正版登录 | 🔒 **阻塞于外部审批** |
-| M6 | Forge / Fabric / NeoForge 安装 | ✅ Fabric 直接合成 profile；**Forge ≤1.12 解安装包、1.13+ 跑官方安装器**（`--installClient`，需 Java）；**NeoForge 同一套官方安装器**（1.20.1 用 `net/neoforged/forge` 老坐标） |
-| M7 | 整合包导入（`.mrpack` 优先） | ⏳ |
-
----
-
-## 13. 下一步
-
-**已完成**：M0 参数链与启动（实际进世界并正常存档）、内置 Java 运行时（可整体迁移）、
-3598 个资源对象并发下载、实例管理与三级隔离、镜像路由与候选回退（`install` / `probe` / `launch`
-已全部走 `MirrorRouter`，含同候选重试）、全局设置持久化（`settings.json`）、运行时源自测
-（`npmc net selftest`）、环境诊断（`npmc doctor`）；xunit 回归测试 112 用例。
-
-待做，按依赖顺序：
-
-1. 接入 Avalonia（需联网 restore）与 MVVM 骨架
-2. 正版登录：等 `aka.ms/AppRegInfo` 审批，通过后接 `MicrosoftAuthProvider`
-3. Modrinth 搜索与依赖解析
-4. 运行时文件（JRE）镜像化 —— 实测该路径一律 302 回官方 `piston-data`，收益为零，暂不接
-5. 大文件分片并发下载（client.jar 22 MB 目前是单连接）
-
-## 启动链路：已确认的问题与结论（2026-10-25）
+## 附录 · 启动链路历史排查（2026-10-25）
 
 ### 已修复
 

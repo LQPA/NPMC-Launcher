@@ -12,7 +12,7 @@ See [third-party notices](THIRD-PARTY-NOTICES.md) for bundled components.
 NPMC Launcher is a personal, non-commercial desktop launcher for Minecraft: Java Edition on
 Windows, written in C# (.NET 8) with an Avalonia UI.
 
-It is being built to provide:
+Current features include:
 
 - **Version installation** — installing and updating Minecraft: Java Edition directly from
   Mojang's official metadata and file endpoints, with an optional user-selectable acceleration
@@ -35,7 +35,7 @@ It is being built to provide:
 - `src/NPMC.Launcher.Cli` — command-line entry points (probe / install / runtime / launch)
 - `tests/` — Core and App tests
 - `tools/` — build, publish and signing helpers
-- `docs/` — architecture notes and the current session handoff
+- `docs/` — architecture notes and session verification records (repository only)
 
 ### Build on Windows
 
@@ -45,7 +45,17 @@ The global.json file selects an installed 8.0 SDK even when .NET 11 is available
     dotnet --version
     dotnet build NPMC.Launcher.sln -c Release -m:1
     dotnet test NPMC.Launcher.sln -c Release --no-build -m:1
-    .\tools\publish.ps1 -NoSign
+
+The repository workflow `.github/workflows/windows.yml` runs these checks on Windows
+for pushes, pull requests and manual runs. It needs no game account or signing key.
+It does not publish or upload artifacts.
+
+### Optional unsigned packaging
+
+Use a fresh output directory. The script packages the current working sources,
+including local edits. Review the archive before distributing it.
+
+    .\tools\publish.ps1 -NoSign -OutDir dist/verification
 
 Use PowerShell 7 for publishing. Distribute the complete output directory, including
 LICENSE, licenses/, THIRD-PARTY-NOTICES.md, SOURCE.txt and SOURCE.zip. The archive
@@ -105,6 +115,15 @@ switches to another source. Transfer volume counts response body bytes read by t
 file downloader, including failed attempts. Cache hits, source probes, metadata API requests and
 downloads performed inside external installers do not add to the byte counter.
 
+### Data directories
+
+On a fresh portable desktop launch, `data/` holds settings, account records, caches
+and logs. `minecraft/` holds instances, runtimes and shared game files. Existing
+single-root installations keep their layout. The desktop app also remembers explicitly
+selected roots. Use `--root <directory> --no-remember` for an isolated desktop test.
+The desktop main window with an explicit root and the CLI with `--root` both use
+a single directory for configuration and game files.
+
 ## Authentication
 
 NPMC Launcher uses a **public client** (native application) Entra application with the
@@ -133,7 +152,7 @@ An offline profile or the default Player identity can start the game without Mic
 sign-in. Offline launches without a saved Microsoft game profile show a reminder
 and a link to the [official store](https://www.minecraft.net/zh-hans/store/minecraft-java-bedrock-edition-pc).
 Select “下次不再提示” and continue offline to hide this reminder for both the app and CLI
-in the same launcher data directory. Cancelling or closing the window saves no preference.
+when both use the same data directory. Cancelling or closing the window saves no preference.
 A saved profile suppresses the reminder and does not certify current ownership.
 Use a valid game license. Servers enforcing online authentication require an authenticated
 session. A server's configuration does not grant a game license.

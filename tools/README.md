@@ -1,6 +1,6 @@
 # tools
 
-发布时使用 PowerShell 7，在仓库根目录运行 .\tools\publish.ps1。请分发完整输出目录，并检查 SOURCE.zip 内容。
+日常验证按 [README](../README.md#build-on-windows) 在仓库根目录构建并运行测试。[Windows 工作流](../.github/workflows/windows.yml) 只做这两步及 SDK 版本检查，使用仓库内已有的皮肤 JAR。P2P 已暂停，未纳入解决方案或发布材料。
 
 > 判定标准与本仓库 `.gitignore` 的用语一致：**"本机专用脚本"不入库**（如 `build.ps1`、`push.ps1`，
 > 它们绑定了本机的 `DOTNET_CLI_HOME` 与 `-m:1` 之类 workaround）；**可复现的工具脚本入库**。
@@ -16,7 +16,7 @@
 ## verify-commit.ps1
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify-commit.ps1
+pwsh -NoProfile -File tools/verify-commit.ps1
 ```
 
 退出码非 0 表示未通过。建议在 `git commit` 之前跑。
@@ -43,21 +43,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\sign-local.ps1
 - **不会泄露私钥**：脚本只用 `Export-Certificate`（公钥）导出到 `%TEMP%`，私钥始终留在证书存储中。
   `.gitignore` 另外拦住了 `*.pfx` / `*.p12` / `*.snk` 等可能含私钥的文件。
 
-### 实测结论
-
-自签名**只能**把弹窗里的"未知发布者"换成证书名，**无法**通过 SmartScreen 的信誉判定。
-换句话说，签名链路是有效的，但要真正不再被拦截，需要 OV/EV 代码签名证书。
-详细记录见 `docs/architecture.md` 的环境问题表。
+本机自签名实验中，发行者名称改变后 SmartScreen 仍显示警告。此脚本独立于日常构建和测试。
 
 ## publish.ps1
 
-产出可分发的启动器。默认打成**自包含单文件**（目标机器不需要预装 .NET 运行时）：
+使用 PowerShell 7，先选择未使用的输出目录。默认生成自包含单文件程序，也可加 `-FrameworkDependent`。脚本会重建暂存目录，并尝试关闭占用目标 exe 的进程。省略 `-NoSign` 时会尝试签名。
 
 ```powershell
-.\tools\publish.ps1                        # dist\NPMC.Launcher.App.exe，约 150 MB
-.\tools\publish.ps1 -FrameworkDependent    # 框架依赖版（体积小，需 .NET 8 Desktop Runtime）
-.\tools\publish.ps1 -OutDir E:\nmpc-dist   # 换输出目录
+.\tools\publish.ps1 -NoSign -OutDir dist/verification
 ```
+
+[发布材料脚本](release-materials.ps1) 从当前工作区收集源码，包含未提交改动。核对哈希、许可、第三方声明、SOURCE.txt 和 SOURCE.zip 后分发完整输出目录。源码归档包含开发启动脚本，运行发布版只需启动 exe。
 
 ### 开发用 VBS，发布用 exe
 
@@ -68,15 +64,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\sign-local.ps1
 | 必须用 dotnet 宿主启动 | `D:\Agents` 被标成 Low 完整性，自建 apphost 继承该标签后以 Low 运行 → 打不开资源管理器、Fabric 重映射写不出缓存 |
 | 必须用 VBS 隐藏窗口 | `dotnet.exe` 是控制台子系统程序，会留一个黑窗 |
 
-发布版本装在正常目录（`%LOCALAPPDATA%`、`Program Files`）时，apphost 以 **Medium** 运行；
+发布版本装在正常目录（`%LOCALAPPDATA%`）时，apphost 以 **Medium** 运行；
 而 App 项目本身是 `<OutputType>WinExe</OutputType>`，**exe 自己不会弹控制台**。
 
 所以：**不要把 VBS 打进发布包**，也不要为了发布去改 `D:\Agents` 的完整性标签。
 
 ### 发布后注意
 
-- 启动器首次启动会在 **exe 同目录** 建立 `runtime\`（Java 运行时）、`instances\` 等，
-  要放在可写位置，推荐 `%LOCALAPPDATA%\NPMC Launcher`。
+- 全新便携布局将配置放在 `data/`、游戏文件放在 `minecraft/`。旧布局和显式根目录见 [架构说明](../docs/architecture.md)。请选择可写目录，例如 `%LOCALAPPDATA%\NPMC Launcher`。
 - 若把程序放在被标记为 Low 完整性的目录里，启动器自己无法提升 Java 的标签，
   Fabric 实例会启动失败并给出提示 —— 换个目录即可（原版不受影响）。
 
