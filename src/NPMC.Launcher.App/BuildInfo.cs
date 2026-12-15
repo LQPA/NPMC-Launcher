@@ -53,8 +53,8 @@ internal static class BuildInfo
                 return File.GetLastWriteTime(process).ToString("MM-dd HH:mm");
             }
 
-            var assembly = typeof(BuildInfo).Assembly.Location;
-            if (!string.IsNullOrWhiteSpace(assembly) && File.Exists(assembly))
+            var assembly = Path.Combine(AppContext.BaseDirectory, "NPMC.Launcher.App.dll");
+            if (File.Exists(assembly))
                 return File.GetLastWriteTime(assembly).ToString("MM-dd HH:mm");
         }
         catch

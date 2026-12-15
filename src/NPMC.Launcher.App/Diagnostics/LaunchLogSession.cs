@@ -1,3 +1,4 @@
+using NPMC.Launcher.Core.Launch;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,7 @@ namespace NPMC.Launcher.App.Diagnostics;
 public sealed class LaunchLogSession
 {
     private static readonly UTF8Encoding Utf8Bom = new(encoderShouldEmitUTF8Identifier: true);
+    private readonly LogRedactor _redactor;
     private readonly string _launcherRoot;
     private readonly DateTimeOffset _startedAt;
     private readonly bool _detailedDiagnostics;
@@ -21,8 +23,9 @@ public sealed class LaunchLogSession
         string instanceName,
         string versionId,
         DateTimeOffset startedAt,
-        bool detailedDiagnostics)
+        bool detailedDiagnostics, LogRedactor? redactor)
     {
+        _redactor = redactor ?? LogRedactor.Default;
         DirectoryPath = launchDirectory;
         _launcherRoot = launcherRoot;
         _startedAt = startedAt;
@@ -54,14 +57,14 @@ public sealed class LaunchLogSession
         string gameDirectory,
         string javaPath,
         DateTimeOffset startedAt,
-        bool detailedDiagnostics = false)
+        bool detailedDiagnostics = false, LogRedactor? redactor = null)
     {
         var safeName = Sanitize(instanceName);
-        var folder = $"{startedAt.ToLocalTime():yyyyMMdd-HHmmss}-{safeName}";
+        var folder = $"{startedAt.ToLocalTime():yyyyMMdd-HHmmss-fff}-{safeName}";
         var directory = Path.Combine(launcherRoot, "logs", "launches", folder);
         Directory.CreateDirectory(directory);
 
-        var session = new LaunchLogSession(directory, launcherRoot, instanceName, versionId, startedAt, detailedDiagnostics);
+        var session = new LaunchLogSession(directory, launcherRoot, instanceName, versionId, startedAt, detailedDiagnostics, redactor);
         session.WriteJson("launch.json", new
         {
             instance = instanceName,
@@ -77,7 +80,7 @@ public sealed class LaunchLogSession
             "- crash.log：崩溃时生成的完整可读报告（诊断 + crash-report + latest.log + stderr）。\r\n" +
             "- crash-reports：仅放 Minecraft 原生生成的 crash-report；没有文件表示本次没有生成原生报告。\r\n" +
             "- latest.log / nmpc-stderr.log：本次游戏日志和启动器 stderr。\r\n" +
-            "- 导出 ZIP 后直接查看 crash.log 即可。\r\n",
+            "- 退出情况见 result.json 和 diagnosis.txt。\r\n",
             Utf8Bom);
         return session;
     }
@@ -86,10 +89,12 @@ public sealed class LaunchLogSession
         string gameDirectory,
         int exitCode,
         string? diagnosis,
-        IReadOnlyCollection<string>? enabledMods = null)
+        IReadOnlyCollection<string>? enabledMods = null,
+        bool stoppedByUser = false)
     {
         try
         {
+            if (diagnosis is not null) diagnosis = _redactor.Clean(diagnosis);
             CopyIfExists(Path.Combine(gameDirectory, "logs", "latest.log"), "latest.log");
             CopyIfExists(Path.Combine(gameDirectory, "logs", "nmpc-stderr.log"), "nmpc-stderr.log");
             CopyIfExists(Path.Combine(gameDirectory, "logs", "nmpc-stdout.log"), "nmpc-stdout.log");
@@ -106,7 +111,7 @@ public sealed class LaunchLogSession
                 {
                     if (File.GetLastWriteTimeUtc(hsErr) >= _startedAt.UtcDateTime.AddSeconds(-2))
                     {
-                        File.Copy(hsErr, Path.Combine(DirectoryPath, Path.GetFileName(hsErr)), overwrite: true);
+                        CopyText(hsErr, Path.Combine(DirectoryPath, Path.GetFileName(hsErr)));
                     }
                 }
             }
@@ -118,19 +123,19 @@ public sealed class LaunchLogSession
                 foreach (var file in Directory.EnumerateFiles(crashSource, "crash-*.txt"))
                 {
                     // 只归档本次启动后写出的崩溃报告。
-                    if (File.GetLastWriteTimeUtc(file) < _startedAt.UtcDateTime.AddSeconds(-2))
+                    if (File.GetLastWriteTimeUtc(file) < _startedAt.UtcDateTime)
                     {
                         continue;
                     }
 
                     Directory.CreateDirectory(crashTarget);
-                    File.Copy(file, Path.Combine(crashTarget, Path.GetFileName(file)), overwrite: true);
+                    CopyText(file, Path.Combine(crashTarget, Path.GetFileName(file)));
                 }
             }
 
             WriteJson("result.json", new
             {
-                outcome = exitCode == 0 ? "normal" : "crash",
+                outcome = stoppedByUser ? "manual" : exitCode == 0 ? "normal" : "unknown",
                 exit_code = exitCode,
                 ended_at = DateTimeOffset.UtcNow,
                 diagnosis,
@@ -149,8 +154,9 @@ public sealed class LaunchLogSession
         }
     }
 
-    public void SetDiagnosis(string diagnosis)
+    public void SetDiagnosis(string diagnosis, bool confirmedFailure = false)
     {
+        diagnosis = _redactor.Clean(diagnosis);
         try
         {
             File.WriteAllText(Path.Combine(DirectoryPath, "diagnosis.txt"), diagnosis, Utf8Bom);
@@ -161,10 +167,10 @@ public sealed class LaunchLogSession
 
         // result.json 是更早写的（那时还不知道诊断结论），这里回填一次。
         // 否则外部工具读 json 会看到 diagnosis: null，跟 diagnosis.txt 自相矛盾。
-        BackfillResultDiagnosis(diagnosis);
+        BackfillResultDiagnosis(diagnosis, confirmedFailure);
     }
 
-    private void BackfillResultDiagnosis(string diagnosis)
+    private void BackfillResultDiagnosis(string diagnosis, bool confirmedFailure)
     {
         var path = Path.Combine(DirectoryPath, "result.json");
         try
@@ -175,6 +181,7 @@ public sealed class LaunchLogSession
             if (node is not System.Text.Json.Nodes.JsonObject obj) return;
 
             obj["diagnosis"] = diagnosis;
+            if (confirmedFailure) obj["outcome"] = "crash";
             File.WriteAllText(path, obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         catch
@@ -235,7 +242,7 @@ public sealed class LaunchLogSession
             builder.AppendLine(ReadTailText(StderrLogPath, 120));
         }
 
-        File.WriteAllText(CrashLogPath, builder.ToString(), Utf8Bom);
+        File.WriteAllText(CrashLogPath, _redactor.Clean(builder.ToString()), Utf8Bom);
         return CrashLogPath;
     }
 
@@ -372,18 +379,44 @@ public sealed class LaunchLogSession
             File.Delete(zipPath);
         }
 
-        ZipFile.CreateFromDirectory(DirectoryPath, zipPath, CompressionLevel.Optimal, includeBaseDirectory: true);
+        // 导出前再次过滤文本，包含归档后补写的诊断。
+        using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+        foreach (var file in Directory.EnumerateFiles(DirectoryPath, "*", SearchOption.AllDirectories))
+        {
+            var name = Path.GetRelativePath(Path.GetDirectoryName(DirectoryPath)!, file).Replace('\\', '/');
+            if (Path.GetExtension(file).Equals(".class", StringComparison.OrdinalIgnoreCase))
+            {
+                archive.CreateEntryFromFile(file, name);
+                continue;
+            }
+            using var entry = archive.CreateEntry(name).Open();
+            using var output = new StreamWriter(entry);
+            WriteCleanText(file, output);
+        }
         return zipPath;
     }
 
     private void CopyIfExists(string source, string name)
     {
-        if (!File.Exists(source))
+        if (!File.Exists(source) || File.GetLastWriteTimeUtc(source) < _startedAt.UtcDateTime)
         {
             return;
         }
 
-        File.Copy(source, Path.Combine(DirectoryPath, name), overwrite: true);
+        CopyText(source, Path.Combine(DirectoryPath, name));
+    }
+
+    private void CopyText(string source, string destination)
+    {
+        using var output = new StreamWriter(destination);
+        WriteCleanText(source, output);
+    }
+
+    private void WriteCleanText(string source, TextWriter output)
+    {
+        using var input = new StreamReader(source);
+        while (input.ReadLine() is { } line)
+            output.WriteLine(_redactor.Clean(line));
     }
 
     private void CopyDirectoryIfExists(string source, string target)
@@ -401,7 +434,10 @@ public sealed class LaunchLogSession
                 var relative = Path.GetRelativePath(source, file);
                 var destination = Path.Combine(target, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.Copy(file, destination, overwrite: true);
+                if (Path.GetExtension(file).Equals(".class", StringComparison.OrdinalIgnoreCase))
+                    File.Copy(file, destination, overwrite: true);
+                else
+                    CopyText(file, destination);
             }
             catch
             {

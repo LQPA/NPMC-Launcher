@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Windows.Input;
 using NPMC.Launcher.Core.Content;
 
@@ -75,6 +76,12 @@ public sealed partial class MainWindowViewModel
 
     public string ContentDownloadTip => $"搜索 Modrinth / CurseForge 并安装新{ContentKindName}";
 
+    [MemberNotNull(
+        nameof(OpenContentDownloadCommand),
+        nameof(CloseContentDownloadCommand),
+        nameof(AddExportExtraPathCommand),
+        nameof(OpenExportRulesCommand),
+        nameof(ReloadExportRulesCommand))]
     private void InitializeContentViewCommands()
     {
         // 这里**不能**挂 CanExecute：按钮所在的那一行先于页签切换被创建，

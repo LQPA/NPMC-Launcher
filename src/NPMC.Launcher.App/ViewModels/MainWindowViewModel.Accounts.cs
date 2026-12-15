@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Windows.Input;
@@ -89,6 +90,24 @@ public sealed partial class MainWindowViewModel
         "经典（手臂 4px）", "纤细（手臂 3px）",
     };
 
+    [MemberNotNull(
+        nameof(ShowAccountsCommand),
+        nameof(CreateAccountCommand),
+        nameof(CancelCreateAccountCommand),
+        nameof(SaveAccountNameCommand),
+        nameof(DeleteAccountCommand),
+        nameof(ClearAllTokensCommand),
+        nameof(SetDefaultAccountCommand),
+        nameof(CopyAccountUuidCommand),
+        nameof(ToggleUuidVisibilityCommand),
+        nameof(FetchMojangSkinCommand),
+        nameof(MicrosoftLoginCommand),
+        nameof(CancelMicrosoftLoginCommand),
+        nameof(ChooseOfflineAccountCommand),
+        nameof(ChooseMicrosoftAccountCommand),
+        nameof(BackToAccountTypeCommand),
+        nameof(ConfirmOfflineAccountCommand),
+        nameof(CloseMicrosoftLoginCommand))]
     private void InitializeAccountCommands()
     {
         ShowAccountsCommand = new RelayCommand(() => Navigate(NavPage.Accounts));

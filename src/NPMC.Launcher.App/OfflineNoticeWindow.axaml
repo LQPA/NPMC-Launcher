@@ -6,40 +6,68 @@
         Width="480" SizeToContent="Height" CanResize="False"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="NoChrome"
-        Background="#1B1D23">
-  <StackPanel Background="#1B1D23">
-    <Border Background="#23262E" BorderBrush="#31353F" BorderThickness="0,0,0,1">
+        Background="{DynamicResource NoticePanel}">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="NoticePanel">#1B1D23</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeBar">#23262E</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeLine">#31353F</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeHeading">#F2F3F5</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeText">#C9CED6</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeInfo">#1F2A3A</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeInfoText">#DCE4F5</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeLink">#8EC5FF</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeFooter">#1F2229</SolidColorBrush>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="NoticePanel">#FFFFFF</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeBar">#F4F6F9</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeLine">#D3D9E2</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeHeading">#182130</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeText">#344054</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeInfo">#EAF3FF</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeInfoText">#193C66</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeLink">#12549A</SolidColorBrush>
+          <SolidColorBrush x:Key="NoticeFooter">#F4F6F9</SolidColorBrush>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+  <StackPanel Background="{DynamicResource NoticePanel}">
+    <Border Background="{DynamicResource NoticeBar}" BorderBrush="{DynamicResource NoticeLine}" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto" Height="40">
         <Border Background="Transparent" PointerPressed="OnTitleBarPressed">
           <TextBlock Text="NPMC Launcher" Margin="14,0" VerticalAlignment="Center"
-                     FontSize="12" FontWeight="SemiBold" Foreground="#E8EAED" />
+                     FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource NoticeHeading}" />
         </Border>
-        <Button Grid.Column="1" Classes="caption close" Content="✕" Click="OnCancel"
-                AutomationProperties.Name="关闭" ToolTip.Tip="关闭" />
+        <Button Grid.Column="1" Classes="caption close" Foreground="{DynamicResource NoticeHeading}" Content="✕" Click="OnCancel"
+                AutomationProperties.Name="关闭" ToolTip.Tip="取消本次启动" />
       </Grid>
     </Border>
 
     <StackPanel Margin="22,20" Spacing="12">
-      <TextBlock Text="离线启动提示" FontSize="16" FontWeight="SemiBold" Foreground="#F2F3F5" />
+      <TextBlock Text="离线启动提示" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource NoticeHeading}" />
       <TextBlock Text="{x:Static accounts:OfflineNotice.Message}" TextWrapping="Wrap"
-                 FontSize="13" LineHeight="22" Foreground="#C9CED6" />
-      <Border Background="#1F2A3A" BorderBrush="#315A86" BorderThickness="1"
+                 FontSize="13" LineHeight="22" Foreground="{DynamicResource NoticeText}" />
+      <Border Background="{DynamicResource NoticeInfo}" BorderBrush="#315A86" BorderThickness="1"
               CornerRadius="8" Padding="14,10">
         <TextBlock Text="{x:Static accounts:OfflineNotice.Detail}" TextWrapping="Wrap"
-                   FontSize="12" LineHeight="20" Foreground="#DCE4F5" />
+                   FontSize="12" LineHeight="20" Foreground="{DynamicResource NoticeInfoText}" />
       </Border>
       <CheckBox x:Name="SuppressReminder" Content="下次不再提示" IsChecked="False"
-                FontSize="12" Foreground="#C9CED6" HorizontalAlignment="Left" />
+                FontSize="12" Foreground="{DynamicResource NoticeText}" HorizontalAlignment="Left" />
       <StackPanel x:Name="BrowserFallback" IsVisible="False" Spacing="6">
-        <TextBlock Text="无法打开浏览器，请复制以下网址访问官网。" Foreground="#B4BCC8" FontSize="12" />
+        <TextBlock Text="无法打开浏览器，请复制以下网址访问官网。" Foreground="{DynamicResource NoticeText}" FontSize="12" />
         <TextBox Text="{x:Static accounts:OfflineNotice.StoreUrl}" IsReadOnly="True" FontSize="12" />
       </StackPanel>
     </StackPanel>
 
-    <Border Background="#1F2229" BorderBrush="#31353F" BorderThickness="0,1,0,0" Padding="22,14">
+    <Border Background="{DynamicResource NoticeFooter}" BorderBrush="{DynamicResource NoticeLine}" BorderThickness="0,1,0,0" Padding="22,14">
       <Grid ColumnDefinitions="Auto,*,Auto,Auto">
         <Button Content="前往官网购买" Click="OnOpenStore" Height="34" FontSize="12"
-                Background="Transparent" BorderThickness="0" Foreground="#8EC5FF" Padding="0,0,8,0" />
+                Background="Transparent" BorderThickness="0" Foreground="{DynamicResource NoticeLink}" Padding="0,0,8,0" />
         <Button Grid.Column="2" Content="取消" Click="OnCancel" IsCancel="True"
                 Height="34" Width="72" FontSize="12" Margin="0,0,8,0" />
         <Button Grid.Column="3" Content="继续离线启动" Click="OnContinue"

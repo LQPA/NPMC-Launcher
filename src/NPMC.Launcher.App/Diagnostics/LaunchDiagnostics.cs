@@ -29,6 +29,7 @@ public sealed record LaunchDiagnosisReport(
     public IReadOnlyList<string> InvolvedMods { get; init; } = Array.Empty<string>();
 
     public bool HasEvidence => !string.IsNullOrWhiteSpace(Evidence);
+    public bool Unexplained { get; init; }
 
     public bool HasSymptoms => Symptoms.Count > 0;
 
@@ -120,7 +121,7 @@ public static class LaunchDiagnostics
             LaunchDiagnosisSeverity.Error),
 
         new(
-            new Regex(@"GLFW error|Pixel format|OpenGL|WGL|Failed to create window",
+            new Regex(@"GLFW error|Pixel format not accelerated|OpenGL (error|is not supported)|WGL: .*failed|Failed to create window",
                 RegexOptions.IgnoreCase | RegexOptions.Multiline),
             "图形驱动/OpenGL 问题",
             "游戏无法创建渲染上下文或窗口。",
@@ -567,21 +568,22 @@ public static class LaunchDiagnostics
         var fallback = FirstUsefulLine(stderrTail)
                        ?? FirstUsefulLine(crashText)
                        ?? FirstUsefulLine(logText)
-                       ?? "没有找到可识别的崩溃原因。";
+                       ?? "没有找到可确认退出原因的日志。";
 
         // 兜底时补一条“mods 里能确定不满足的依赖”，至少别让用户两眼一抹黑
         var danglingHint = mods is null ? null : DescribeDanglingDependencies(mods);
 
         return new LaunchDiagnosisReport(
-            "游戏异常退出",
-            $"{instanceName} 以退出码 {exitCode} 结束，未匹配到已知崩溃模式。"
+            crashReport is null ? "游戏已退出，原因未明" : "游戏生成了崩溃报告",
+            $"{instanceName} 以退出码 {exitCode} 结束，仅凭退出码无法确定原因。"
             + (danglingHint is null ? string.Empty : " " + danglingHint),
-            "打开日志查看最后的异常堆栈；如果刚安装模组，先尝试移除最近安装的模组。",
+            "如果刚才手动结束了进程，可以重新启动。否则请查看本次启动日志。",
             fallback,
             LaunchDiagnosisSeverity.Warning,
             latestLog,
             crashReport)
         {
+            Unexplained = crashReport is null,
             Symptoms = symptoms,
             InvolvedMods = involved,
         };

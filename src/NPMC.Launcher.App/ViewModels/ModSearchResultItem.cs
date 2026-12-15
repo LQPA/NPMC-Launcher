@@ -90,8 +90,13 @@ public sealed record InstallVersionChoice(
     string Ref,
     string Label,
     ReleaseChannel Channel,
-    string? Detail = null)
+    string? Detail = null,
+    DateTimeOffset PublishedAt = default)
 {
+    public string ReleaseDate => PublishedAt == default
+        ? string.Empty
+        : PublishedAt.ToLocalTime().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>下拉里显示的文字：版本号，必要时补上变体说明。</summary>
     public string Display => string.IsNullOrWhiteSpace(Detail) ? Label : $"{Label} · {Detail}";
     /// <summary>版本类型徽标：R / B / A。</summary>

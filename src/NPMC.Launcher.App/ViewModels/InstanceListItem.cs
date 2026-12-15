@@ -106,7 +106,8 @@ public sealed class InstanceListItem : ObservableObject
     }
     public string SummaryText => $"{VersionId} · {IsolationText} · {MemoryText}";
 
-    public string CreatedText => _model.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd");
+    public string CreatedText => _model.CreatedAt == default
+        ? "未知" : _model.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd");
 
     public string GameDirectory => _layout.GameDirectory;
     public string ModsDirectory => _layout.Mods;

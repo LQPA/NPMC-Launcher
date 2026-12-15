@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using NPMC.Launcher.Core.Modpacks;
@@ -41,10 +42,14 @@ public sealed partial class MainWindowViewModel
     public ObservableCollection<MapVersionItem> MapVersions { get; } = new();
     public ObservableCollection<MapTargetInstanceItem> MapTargetInstances { get; } = new();
 
-    public ICommand SearchMapsCommand { get; private set; } = null!;
-    public ICommand InstallMapCommand { get; private set; } = null!;
-    public ICommand OpenMapPageCommand { get; private set; } = null!;
+    public ICommand SearchMapsCommand { get; private set; }
+    public ICommand InstallMapCommand { get; private set; }
+    public ICommand OpenMapPageCommand { get; private set; }
 
+    [MemberNotNull(
+        nameof(SearchMapsCommand),
+        nameof(InstallMapCommand),
+        nameof(OpenMapPageCommand))]
     private void InitializeMapCommands()
     {
         SearchMapsCommand = new AsyncRelayCommand(SearchMapsAsync);

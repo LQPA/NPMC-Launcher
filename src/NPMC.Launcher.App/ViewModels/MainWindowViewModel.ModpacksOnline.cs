@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using NPMC.Launcher.Core.Mods;
@@ -50,6 +51,10 @@ public sealed partial class MainWindowViewModel
     public ICommand DownloadModpackCommand { get; private set; }
     public ICommand SaveCurseForgeKeyCommand { get; private set; }
 
+    [MemberNotNull(
+        nameof(SearchModpacksCommand),
+        nameof(SaveCurseForgeKeyCommand),
+        nameof(DownloadModpackCommand))]
     private void InitializeModpackOnlineCommands()
     {
         SearchModpacksCommand = new AsyncRelayCommand(SearchModpacksAsync);

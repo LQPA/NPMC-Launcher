@@ -1,3 +1,5 @@
+using NPMC.Launcher.Core.Launch;
+
 namespace NPMC.Launcher.App;
 
 /// <summary>
@@ -16,7 +18,7 @@ internal static class LauncherLog
         {
             var directory = Path.Combine(root, "logs");
             Directory.CreateDirectory(directory);
-            var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}";
+            var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {LogRedactor.Default.Clean(message)}{Environment.NewLine}";
             File.AppendAllText(Path.Combine(directory, "launcher.log"), line);
         }
         catch

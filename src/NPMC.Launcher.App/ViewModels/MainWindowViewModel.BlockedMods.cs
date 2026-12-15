@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Avalonia.Threading;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -61,6 +62,11 @@ public sealed partial class MainWindowViewModel
     public ICommand RecheckBlockedModsCommand { get; private set; }
     public ICommand IgnoreBlockedModsCommand { get; private set; }
 
+    [MemberNotNull(
+        nameof(OpenBlockedModsCommand),
+        nameof(OpenBlockedProjectPagesCommand),
+        nameof(RecheckBlockedModsCommand),
+        nameof(IgnoreBlockedModsCommand))]
     private void InitializeBlockedModCommands()
     {
         OpenBlockedModsCommand = new RelayCommand(() => OpenBlockedPages(useProjectPage: false));
