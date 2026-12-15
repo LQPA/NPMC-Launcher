@@ -14,31 +14,6 @@
         ExtendClientAreaChromeHints="NoChrome"
         Background="#1B1D23">
 
-  <Window.Styles>
-    <!-- 自绘标题栏按钮：无边框、悬停高亮，关闭键悬停变红（PCL / BAKA XL 的习惯） -->
-    <Style Selector="Button.caption">
-      <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="0" />
-      <Setter Property="Padding" Value="0" />
-      <Setter Property="Width" Value="46" />
-      <Setter Property="Height" Value="39" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="Foreground" Value="#C9CED6" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-    </Style>
-    <Style Selector="Button.caption:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="#2E323B" />
-    </Style>
-    <Style Selector="Button.caption.close:pointerover /template/ ContentPresenter">
-      <Setter Property="Background" Value="#C0392B" />
-    </Style>
-    <Style Selector="Button.caption.close:pointerover">
-      <Setter Property="Foreground" Value="#FFFFFF" />
-    </Style>
-  </Window.Styles>
-
   <Grid RowDefinitions="Auto,*,Auto">
 
     <!-- ================= 自定义标题栏（拖动 / 最小化 / 最大化 / 关闭） ================= -->
@@ -107,9 +82,6 @@
           </Button>
         </StackPanel>
       </Border>
-
-      <!-- ================= 联机 ================= -->
-      <local:P2PTestWindow x:Name="P2PPageView" Grid.Column="1" Grid.ColumnSpan="2" IsVisible="{Binding IsP2PPage}" />
 
       <!-- ================= 实例列表 ================= -->
       <Grid Grid.Column="1" Background="#1B1D23" RowDefinitions="Auto,*"
@@ -286,7 +258,7 @@
 
                   <StackPanel Spacing="10" IsVisible="{Binding IsChoosingAccountType}">
                     <TextBlock Text="选择验证方式" FontSize="14" FontWeight="SemiBold" Foreground="#E8EAED" />
-                    <TextBlock Text="离线账号不联网、不需要令牌；微软正版会打开浏览器完成设备码授权。"
+                    <TextBlock Text="离线身份不验证游戏授权，建议购买正版；微软正版会打开浏览器完成设备码授权。"
                                FontSize="10" Foreground="#6E7684" TextWrapping="Wrap" />
                     <Button Content="离线账号" Command="{Binding ChooseOfflineAccountCommand}"
                             HorizontalAlignment="Stretch" Height="36" FontSize="13"
@@ -2118,6 +2090,7 @@
                             Width="220" HorizontalAlignment="Left" FontSize="12">
                     <ComboBoxItem Content="官方（Mojang）" />
                     <ComboBoxItem Content="BMCLAPI 镜像" />
+                    <ComboBoxItem Content="智能选择（官方与镜像）" />
                   </ComboBox>
                 </Grid>
 
@@ -2128,8 +2101,18 @@
                            FontSize="12" Watermark="https://bmclapi2.bangbang93.com" />
                 </Grid>
 
-                <CheckBox Content="首选源失败时自动回退到另一个源" Margin="110,0,0,0"
+                <CheckBox IsEnabled="{Binding !IsSmartSource}" Content="首选源失败时允许在官方源和第三方镜像之间切换" Margin="110,0,0,0"
                           IsChecked="{Binding SettingsAllowFallback, Mode=TwoWay}" FontSize="12" />
+
+                <Grid ColumnDefinitions="110,*,Auto,Auto">
+                  <TextBlock Text="复用游戏文件" FontSize="12" Foreground="#949CA9" VerticalAlignment="Center" />
+                  <TextBox Grid.Column="1" Text="{Binding SettingsGameCache, Mode=OneWay}" IsReadOnly="True"
+                           Watermark="未启用" ToolTip.Tip="{Binding SettingsGameCache}" FontSize="12" />
+                  <Button Grid.Column="2" Content="选择目录" Click="OnPickGameCache" Margin="8,0" FontSize="12" />
+                  <Button Grid.Column="3" Content="清除" Click="OnClearGameCache" FontSize="12" />
+                </Grid>
+                <TextBlock Text="选择已有的 .minecraft 或 minecraft 目录。仅复制校验通过的资源、依赖库和客户端，不修改原目录。"
+                           Margin="110,0,0,0" FontSize="11" Foreground="#949CA9" TextWrapping="Wrap" />
 
                 <CheckBox Content="检查更新时包含 beta / alpha" Margin="110,0,0,0"
                           IsChecked="{Binding SettingsIncludePrereleaseUpdates, Mode=TwoWay}" FontSize="12" />
@@ -2155,7 +2138,7 @@
                     <NumericUpDown Value="{Binding SettingsConcurrency, Mode=TwoWay}"
                                    Minimum="1" Maximum="64" Increment="1" FormatString="0"
                                    Width="120" FontSize="12" />
-                    <TextBlock Text="同时下载的文件数（1~64）" FontSize="11" Foreground="#6E7684"
+                    <TextBlock Text="并发上限 1~64，默认 32。遇到限流自动降低，稳定后恢复。" FontSize="11" Foreground="#6E7684"
                                VerticalAlignment="Center" />
                   </StackPanel>
                 </Grid>
@@ -2205,7 +2188,7 @@
 
                 <TextBlock Text="{Binding CurseForgeKeyStatus}" Margin="110,0,0,0"
                            FontSize="11" Foreground="#6E7684" TextWrapping="Wrap" />
-                <TextBlock Text="保存到 %APPDATA%\NPMC-Launcher\curseforge.key；不会写进 settings.json。"
+                <TextBlock Text="使用 Windows DPAPI 加密保存到 %APPDATA%\NPMC-Launcher\curseforge.key；不会写进 settings.json。"
                            Margin="110,0,0,0" FontSize="11" Foreground="#6E7684" TextWrapping="Wrap" />
               </StackPanel>
             </Border>

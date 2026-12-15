@@ -5,6 +5,7 @@ public enum DownloadSource
 {
     Official = 0,
     Bmclapi = 1,
+    Smart = 2,
 }
 
 /// <summary>
@@ -91,7 +92,10 @@ public sealed class MirrorRouter
         {
             targets.Add(new MirrorTarget(DownloadSource.Official, officialUrl, false));
 
-            if (mirrorUrl is not null && _settings.AllowFallback)
+            var includeMirror = _settings.Source == DownloadSource.Smart
+                ? kind is ResourceKind.ClientJar or ResourceKind.Library or ResourceKind.AssetObject or ResourceKind.AssetIndex
+                : _settings.AllowFallback;
+            if (mirrorUrl is not null && includeMirror)
                 targets.Add(new MirrorTarget(DownloadSource.Bmclapi, mirrorUrl, true));
         }
 

@@ -14,8 +14,8 @@ public sealed record LauncherSettings
     /// <summary>镜像基地址，可替换成自建或其他镜像。</summary>
     public string BmclapiBaseUrl { get; init; } = "https://bmclapi2.bangbang93.com";
 
-    /// <summary>首选源失败时是否回退到另一个源。建议保持 true —— 实测镜像节点约 6%~11% 会失败。</summary>
-    public bool AllowSourceFallback { get; init; } = true;
+    /// <summary>首选源失败时是否回退到另一个源。默认仅访问选中的源。</summary>
+    public bool AllowSourceFallback { get; init; }
 
     /// <summary>默认最大堆内存（MB）。实例没有单独设置时使用。</summary>
     public int DefaultMemoryMb { get; init; } = 4096;
@@ -31,8 +31,18 @@ public sealed record LauncherSettings
     /// </summary>
     public string DefaultIsolation { get; init; } = "Version";
 
-    /// <summary>并发下载数（资源对象、运行时文件）。</summary>
-    public int DownloadConcurrency { get; init; } = 12;
+    /// <summary>可选的只读游戏目录，只复用 SHA1 匹配的游戏文件。</summary>
+    public string? GameCacheDirectory { get; init; }
+
+    public const int DefaultDownloadConcurrency = 32;
+    private int _downloadConcurrency = DefaultDownloadConcurrency;
+
+    /// <summary>同一安装任务的文件并发数和单服务器连接上限。</summary>
+    public int DownloadConcurrency
+    {
+        get => _downloadConcurrency;
+        init => _downloadConcurrency = value is >= 1 and <= 64 ? value : DefaultDownloadConcurrency;
+    }
 
     /// <summary>
     /// HTTP 超时（秒）。启动器与 Modrinth / 镜像 / 运行时源共用。

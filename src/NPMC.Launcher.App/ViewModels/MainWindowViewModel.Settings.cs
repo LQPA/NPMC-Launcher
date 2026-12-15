@@ -31,10 +31,11 @@ public sealed partial class MainWindowViewModel
 
     private string _settingsStatus = "";
     private int _settingsSourceIndex;
+    private string _settingsGameCache = "";
     private string _settingsMirrorUrl = "";
-    private bool _settingsAllowFallback = true;
+    private bool _settingsAllowFallback;
     private bool _settingsIncludePrereleaseUpdates;
-    private int _settingsConcurrency = 12;
+    private int _settingsConcurrency = LauncherSettings.DefaultDownloadConcurrency;
     private int _settingsTimeoutSeconds = 600;
     private string _settingsProxy = "";
     private int _settingsDefaultMemory = 4096;
@@ -83,21 +84,33 @@ public sealed partial class MainWindowViewModel
         get => _settingsSourceIndex;
         set
         {
-            if (value is < 0 or > 1) return;
+            if (value is < 0 or > 2) return;
             if (!SetProperty(ref _settingsSourceIndex, value)) return;
 
             OnPropertyChanged(nameof(SettingsMirrorEnabled));
+            OnPropertyChanged(nameof(IsSmartSource));
             OnPropertyChanged(nameof(SettingsSourceText));
             SaveSettings();
         }
     }
 
-    /// <summary>只有选了 BMCLAPI 才会用到镜像地址，但输入框一直可见（方便提前填好自建镜像）。</summary>
-    public bool SettingsMirrorEnabled => _settingsSourceIndex == 1;
+    public bool IsSmartSource => _settingsSourceIndex == 2;
+    public bool SettingsMirrorEnabled => _settingsSourceIndex != 0 || _settingsAllowFallback;
+    public string SettingsSourceText => _settingsSourceIndex switch
+    {
+        2 => "智能模式会访问官方源和第三方镜像，按实际下载表现自动选源，异常源暂停优先使用 30 秒。版本信息使用官方源。",
+        1 => "当前：BMCLAPI 镜像",
+        _ => "当前：官方源（Mojang）",
+    };
 
-    public string SettingsSourceText => _settingsSourceIndex == 1
-        ? "当前：BMCLAPI 镜像（失败时回退官方源）"
-        : "当前：官方源（Mojang）";
+    public string SettingsGameCache
+    {
+        get => _settingsGameCache;
+        set
+        {
+            if (SetProperty(ref _settingsGameCache, value)) SaveSettings();
+        }
+    }
 
     public string SettingsMirrorUrl
     {
@@ -115,6 +128,7 @@ public sealed partial class MainWindowViewModel
         set
         {
             if (!SetProperty(ref _settingsAllowFallback, value)) return;
+            OnPropertyChanged(nameof(SettingsMirrorEnabled));
             SaveSettings();
         }
     }
@@ -613,19 +627,13 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            var installer = new MojangRuntimeInstaller(_downloader, _downloader.GetStringAsync);
-            var progress = new Progress<RuntimeProgress>(report =>
+            var result = await DownloadJavaAsync(target.Component, SettingsConcurrency, report =>
             {
+                RuntimeInstallStatus = $"{target.Component}  {report.Describe()}";
                 if (report.Total <= 0) return;
-
                 RuntimeInstallIndeterminate = false;
                 RuntimeInstallPercent = report.Completed * 100.0 / report.Total;
-                RuntimeInstallStatus = $"正在下载 {target.Component}… {report.Completed}/{report.Total}"
-                                       + $"  {report.BytesDownloaded / 1024d / 1024d:N0} MB";
             });
-
-            var result = await installer.InstallAsync(
-                "windows-x64", target.Component, _launcher, SettingsConcurrency, progress);
 
             RuntimeInstallPercent = 100;
             RuntimeInstallStatus = result.JavaExeExists
@@ -661,11 +669,13 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            _settingsSourceIndex = settings.PreferredSource == DownloadSource.Bmclapi ? 1 : 0;
+            _settingsSourceIndex = (int)settings.PreferredSource;
+            _settingsGameCache = settings.GameCacheDirectory ?? "";
+            OnPropertyChanged(nameof(SettingsGameCache));
             _settingsMirrorUrl = settings.BmclapiBaseUrl;
             _settingsAllowFallback = settings.AllowSourceFallback;
             _settingsIncludePrereleaseUpdates = settings.IncludePrereleaseUpdates;
-            _settingsConcurrency = settings.DownloadConcurrency is >= 1 and <= 64 ? settings.DownloadConcurrency : 12;
+            _settingsConcurrency = settings.DownloadConcurrency;
             _settingsTimeoutSeconds = settings.HttpTimeoutSeconds is >= 30 and <= 3600 ? settings.HttpTimeoutSeconds : 600;
             _settingsProxy = settings.HttpProxy ?? "";
             _settingsDefaultMemory = settings.DefaultMemoryMb;
@@ -677,6 +687,7 @@ public sealed partial class MainWindowViewModel
 
             OnPropertyChanged(nameof(SettingsSourceIndex));
             OnPropertyChanged(nameof(SettingsMirrorEnabled));
+            OnPropertyChanged(nameof(IsSmartSource));
             OnPropertyChanged(nameof(SettingsSourceText));
             OnPropertyChanged(nameof(SettingsMirrorUrl));
             OnPropertyChanged(nameof(SettingsAllowFallback));
@@ -716,7 +727,8 @@ public sealed partial class MainWindowViewModel
 
     private LauncherSettings BuildSettingsFromFields() => new()
     {
-        PreferredSource = _settingsSourceIndex == 1 ? DownloadSource.Bmclapi : DownloadSource.Official,
+        PreferredSource = (DownloadSource)_settingsSourceIndex,
+        GameCacheDirectory = string.IsNullOrWhiteSpace(_settingsGameCache) ? null : _settingsGameCache,
         BmclapiBaseUrl = string.IsNullOrWhiteSpace(_settingsMirrorUrl)
             ? new LauncherSettings().BmclapiBaseUrl
             : _settingsMirrorUrl.Trim().TrimEnd('/'),

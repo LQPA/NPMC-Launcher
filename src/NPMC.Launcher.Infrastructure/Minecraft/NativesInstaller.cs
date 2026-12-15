@@ -74,7 +74,7 @@ public sealed class NativesInstaller
 
                 extracted += Extract(jarPath, target);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 failures.Add($"{library.Name}（{classifier}）：{ex.GetBaseException().Message}");
             }

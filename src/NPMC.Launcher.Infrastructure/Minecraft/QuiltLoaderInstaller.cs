@@ -4,7 +4,7 @@ using NPMC.Launcher.Core.Models;
 using NPMC.Launcher.Core.Mods;
 using NPMC.Launcher.Core.Paths;
 using NPMC.Launcher.Infrastructure.Http;
-using NPMC.Launcher.Infrastructure.Storage;
+using NPMC.Launcher.Core.Settings;
 
 namespace NPMC.Launcher.Infrastructure.Minecraft;
 
@@ -170,7 +170,8 @@ public sealed class QuiltLoaderInstaller
         string gameVersion,
         string? loaderVersion,
         HttpFileDownloader downloader,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int concurrency = LauncherSettings.DefaultDownloadConcurrency)
     {
         var versions = await GetLoaderVersionsAsync(gameVersion, cancellationToken).ConfigureAwait(false);
         if (versions.Count == 0)
@@ -192,52 +193,7 @@ public sealed class QuiltLoaderInstaller
             ? idElement.GetString()!
             : $"quilt-loader-{chosen.Version}-{gameVersion}";
 
-        // 版本 JSON 原样落盘：启动时按 inheritsFrom 合并父版本
-        Directory.CreateDirectory(paths.VersionDir(profileId));
-        await AtomicFile
-            .WriteAllTextAsync(paths.VersionJson(profileId), profileJson, cancellationToken)
-            .ConfigureAwait(false);
-
-        var downloaded = 0;
-        var skipped = 0;
-
-        if (root.TryGetProperty("libraries", out var libraries) && libraries.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var library in libraries.EnumerateArray())
-            {
-                var coordinate = library.TryGetProperty("name", out var nameElement)
-                                 && nameElement.ValueKind == JsonValueKind.String
-                    ? nameElement.GetString()
-                    : null;
-
-                var repository = library.TryGetProperty("url", out var urlElement)
-                                 && urlElement.ValueKind == JsonValueKind.String
-                    ? urlElement.GetString()
-                    : null;
-
-                // 没有仓库地址的条目（例如由父版本提供的库）跳过
-                if (string.IsNullOrWhiteSpace(coordinate) || string.IsNullOrWhiteSpace(repository)) continue;
-
-                var sha1 = library.TryGetProperty("sha1", out var shaElement)
-                           && shaElement.ValueKind == JsonValueKind.String
-                    ? shaElement.GetString()
-                    : null;
-
-                var mavenPath = MavenPath.FromCoordinate(coordinate!);
-                var url = repository!.TrimEnd('/') + "/" + mavenPath;
-
-                var outcome = await downloader
-                    .EnsureFromAsync(
-                        new[] { url },
-                        paths.LibraryFile(mavenPath),
-                        string.IsNullOrWhiteSpace(sha1) ? null : sha1)
-                    .ConfigureAwait(false);
-
-                if (outcome.Downloaded) downloaded++;
-                else skipped++;
-            }
-        }
-
-        return new FabricInstallResult(profileId, chosen.Version, downloaded, skipped);
+        return await LoaderProfileInstaller.InstallAsync(paths, profileId, chosen.Version, profileJson,
+            root, downloader, concurrency, cancellationToken).ConfigureAwait(false);
     }
 }

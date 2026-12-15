@@ -1,3 +1,4 @@
+using NPMC.Launcher.Core.Settings;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -84,7 +85,7 @@ public sealed class MojangRuntimeInstaller
         string platform,
         string component,
         LauncherPaths paths,
-        int concurrency = 12,
+        int concurrency = LauncherSettings.DefaultDownloadConcurrency,
         IProgress<RuntimeProgress>? progress = null,
         CancellationToken ct = default)
     {
@@ -115,6 +116,8 @@ public sealed class MojangRuntimeInstaller
         var bytes = new long[1];
         var failures = new ConcurrentBag<string>();
 
+        using var session = new GameDownloadSession(paths, concurrency, Core.Mirrors.DownloadSource.Official, null);
+        var downloader = _downloader.ForGame(session);
         using var gate = new SemaphoreSlim(concurrency, concurrency);
 
         var tasks = files.Select(async pair =>
@@ -125,28 +128,25 @@ public sealed class MojangRuntimeInstaller
                 var raw = pair.Value.Downloads?.Raw;
                 if (raw is null || string.IsNullOrEmpty(raw.Url))
                 {
-                    Interlocked.Increment(ref completed[0]);
                     return;
                 }
 
                 var destination = Resolve(root, pair.Key);
-                var downloaded = await _downloader
-                    .EnsureAsync(raw.Url, destination, raw.Sha1, ct)
+                var outcome = await downloader
+                    .EnsureFromAsync([raw.Url], destination, raw.Sha1, ct, raw.Size)
                     .ConfigureAwait(false);
 
-                if (downloaded) Interlocked.Add(ref bytes[0], raw.Size);
-                Interlocked.Increment(ref completed[0]);
-
-                progress?.Report(new RuntimeProgress(
-                    Volatile.Read(ref completed[0]), total, Interlocked.Read(ref bytes[0]), pair.Key));
+                if (outcome.Downloaded) Interlocked.Add(ref bytes[0], raw.Size);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 failures.Add($"{pair.Key}: {ex.Message}");
             }
             finally
             {
                 gate.Release();
+                progress?.Report(new RuntimeProgress(
+                    Interlocked.Increment(ref completed[0]), total, Interlocked.Read(ref bytes[0]), pair.Key));
             }
         });
 

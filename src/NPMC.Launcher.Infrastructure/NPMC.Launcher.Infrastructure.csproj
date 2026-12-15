@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="NPMC.Launcher.Core.Tests" />
     <ProjectReference Include="..\NPMC.Launcher.Core\NPMC.Launcher.Core.csproj" />
   </ItemGroup>
 

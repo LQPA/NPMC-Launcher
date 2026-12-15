@@ -1,3 +1,4 @@
+using NPMC.Launcher.Infrastructure.Accounts;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -27,11 +28,6 @@ using NPMC.Launcher.Infrastructure.Skins;
 using NPMC.Launcher.Infrastructure.Network;
 using NPMC.Launcher.Infrastructure.Runtime;
 using NPMC.Launcher.Infrastructure.Storage;
-using NPMC.P2P.DeviceIdentity.Identity;
-using NPMC.P2P.DeviceIdentity.NamedPipe;
-using NPMC.P2P.DeviceIdentity.Tpm;
-using NPMC.P2P.Contracts;
-using NPMC.P2P.Contracts.Signing;
 
 namespace NPMC.Launcher.Cli;
 
@@ -62,7 +58,6 @@ internal static class Program
                 "net"      => await NetAsync(args[1..]),
                 "mods"     => await ModsAsync(args[1..]),
                 "loader"   => await LoaderAsync(args[1..]),
-                "p2p"      => await P2PAsync(args[1..]),
                 _          => Unknown(args[0]),
             };
         }
@@ -81,9 +76,9 @@ internal static class Program
         var root = ResolveRoot(args);
         var paths = new LauncherPaths(root);
 
-        using var http = HttpFileDownloader.CreateClient();
-        var downloader = new HttpFileDownloader(http);
         var launcherSettings = await LoadSettingsAsync(paths);
+        using var http = HttpFileDownloader.CreateClient(launcherSettings);
+        var downloader = new HttpFileDownloader(http);
         var router = CreateRouter(args, launcherSettings);
         var source = CreateSource(router, downloader);
 
@@ -133,150 +128,38 @@ internal static class Program
 
     // -------------------------------------------------------------- install
 
+    private sealed class ConsoleInstallProgress : IProgress<MinecraftInstallProgress>
+    {
+        public void Report(MinecraftInstallProgress p)
+        {
+            if (p.IsFinal || p.Elapsed > TimeSpan.Zero) Dim(p.Describe());
+        }
+    }
+
     private static async Task<int> InstallAsync(string[] args)
     {
         var versionId = Required(args);
         var paths = new LauncherPaths(ResolveRoot(args));
 
-        using var http = HttpFileDownloader.CreateClient();
-        var downloader = new HttpFileDownloader(http);
         var launcherSettings = await LoadSettingsAsync(paths);
+        using var http = HttpFileDownloader.CreateClient(launcherSettings);
+        var downloader = new HttpFileDownloader(http);
         var router = CreateRouter(args, launcherSettings);
         var source = CreateSource(router, downloader);
-
         var version = await LoadVersionAsync(source, downloader, paths, versionId, router);
-        var os = OsInfo.Current();
-
-        // 统计每个文件最终从哪个源拿到，便于判断镜像是否真的帮上忙
-        var mirrorHits = 0;
-        var officialHits = 0;
-        var fallbacks = new List<string>();
-
-        void CountSource(string label, DownloadOutcome outcome)
+        var cache = Opt(args, "--reuse-from") ?? launcherSettings.GameCacheDirectory;
+        var installer = new MinecraftInstaller(downloader, router, source, launcherSettings.DownloadConcurrency, cache);
+        var result = await installer.InstallAsync(paths, versionId, version, new ConsoleInstallProgress());
+        Info($"依赖库   下载 {result.LibrariesDownloaded} 个 / 跳过 {result.LibrariesSkipped} 个");
+        Info($"资源对象 {result.AssetObjects} 个，新下载 {result.AssetsDownloaded} 个 / {result.AssetBytes / 1048576d:N1} MiB");
+        if (result.NativesExtracted > 0) Ok($"natives    解出 {result.NativesExtracted} 个动态库");
+        Info($"客户端、配置和依赖库来源：镜像 {result.MirrorHits} 个 / 官方 {result.OfficialHits} 个（{DescribeSource(router.Settings.Source)}）");
+        if (result.Failures.Count > 0)
         {
-            if (!outcome.Downloaded) return;
-
-            if (IsMirrorUrl(router, outcome.Url)) mirrorHits++;
-            else officialHits++;
-
-            // 有失败尝试说明镜像这一路不通、退回了下一个候选
-            if (outcome.Attempts.Count > 0)
-                fallbacks.Add($"{label}：{outcome.Attempts[0].Error} → 改用 {ShortHost(outcome.Url)}");
+            Error($"安装未完成，失败 {result.Failures.Count} 个");
+            foreach (var failure in result.Failures.Take(10)) Dim(failure);
+            return 1;
         }
-
-        var effective = NativeVariants.SelectForArchitecture(
-            version.Libraries
-                .Where(lib => RuleEvaluator.IsAllowed(lib.Rules, os, FeatureSet.ForLaunch(true)))
-                .ToList(),
-            os);
-
-        // 1) client jar
-        if (version.Downloads?.Client is { } client)
-        {
-            Section("client.jar");
-            var clientOutcome = await downloader.EnsureFromAsync(
-                Candidates(router, client.Url, ResourceKind.ClientJar),
-                paths.ClientJar(versionId), client.Sha1);
-            CountSource($"client.jar", clientOutcome);
-            Info($"{versionId}.jar  {Mb(client.Size)}");
-        }
-
-        // 2) libraries
-        Section($"libraries ({effective.Count} 个)");
-        var done = 0;
-        foreach (var lib in effective)
-        {
-            var artifact = lib.Downloads?.Artifact;
-            if (artifact is null || string.IsNullOrEmpty(artifact.Url))
-            {
-                Warn($"跳过（无 artifact）: {lib.Name}");
-                continue;
-            }
-            var libraryOutcome = await downloader.EnsureFromAsync(
-                Candidates(router, artifact.Url, ResourceKind.Library),
-                paths.LibraryFile(artifact.Path), artifact.Sha1);
-            CountSource(lib.Name, libraryOutcome);
-            done++;
-            if (done % 20 == 0) Dim($"{done}/{effective.Count}");
-        }
-        Ok($"完成 {done} 个库");
-
-        // 3) log4j 配置 —— 这个文件在 BMCLAPI 上是 404，必须走官方 piston-data
-        if (version.Logging?.Client?.File is { } logFile)
-        {
-            Section("log4j 配置");
-            await downloader.EnsureFromAsync(
-                Candidates(router, logFile.Url, ResourceKind.LoggingConfig),
-                paths.LogConfigFile(logFile.Id), logFile.Sha1);
-            Info($"{logFile.Id}  {Mb(logFile.Size)}  （该类别不可镜像，恒走官方）");
-        }
-
-        // 4) assetIndex
-        if (version.AssetIndex is { } index)
-        {
-            Section("assetIndex");
-            var indexOutcome = await downloader.EnsureFromAsync(
-                Candidates(router, index.Url, ResourceKind.AssetIndex),
-                paths.AssetIndexFile(index.Id), index.Sha1);
-            CountSource($"assetIndex {index.Id}", indexOutcome);
-            Info($"{index.Id}.json  总 {Mb(index.TotalSize)}");
-
-            // 资源对象**总是**下载：没有它们连游戏都进不去（字体/语言/声音都缺）。
-            // 早先是可选的，结果很容易装出一个"能启动但一片空白"的版本。
-            Section("assets 对象");
-            var assetInstaller = new AssetInstaller(downloader, router);
-
-            var lastReport = 0;
-            var assetProgress = new Progress<AssetProgress>(p =>
-            {
-                // 3598 个文件逐条打印太吵：按 200 个一档汇报，并同时显示新增字节数
-                if (p.Completed - lastReport < 200 && p.Completed != p.Total) return;
-                lastReport = p.Completed;
-                Dim($"{p.Completed}/{p.Total}  新增 {p.BytesDownloaded / 1024d / 1024d:N1} MB");
-            });
-
-            var assetResult = await assetInstaller.InstallAsync(
-                paths, index.Id, concurrency: launcherSettings.DownloadConcurrency, progress: assetProgress);
-
-            Info($"对象       {assetResult.Total} 个");
-            Info($"新下载     {assetResult.Downloaded} 个 / {assetResult.BytesDownloaded / 1024d / 1024d:N1} MB");
-            Info($"已存在跳过 {assetResult.Skipped} 个");
-
-            if (assetResult.Failures.Count > 0)
-            {
-                Error($"失败 {assetResult.Failures.Count} 个:");
-                foreach (var f in assetResult.Failures.Take(10)) Dim(f);
-            }
-            else
-            {
-                Ok("资源对象全部就绪");
-            }
-        }
-
-        // 5) natives：目录必须存在；旧式声明（1.13 之前）还要把 dll 解进去
-        Directory.CreateDirectory(paths.NativesDir(versionId));
-
-        var natives = await new NativesInstaller(downloader)
-            .EnsureAsync(paths, versionId, version, OsInfo.Current(), cancellationToken: default)
-            .ConfigureAwait(false);
-
-        if (natives.Extracted > 0)
-            Ok($"natives    解出 {natives.Extracted} 个动态库");
-
-        foreach (var failure in natives.Failures) Warn($"natives 失败：{failure}");
-
-        Section("下载源");
-        Info($"镜像 {mirrorHits} 个 / 官方 {officialHits} 个   （首选：{DescribeSource(router.Settings.Source)}）");
-
-        if (fallbacks.Count > 0)
-        {
-            Section($"回退记录（{fallbacks.Count} 个）");
-            foreach (var fallback in fallbacks.Take(15)) Dim(fallback);
-            if (fallbacks.Count > 15) Dim($"…还有 {fallbacks.Count - 15} 条");
-        }
-
-        if (router.Settings.Source == DownloadSource.Bmclapi && mirrorHits == 0)
-            Warn("首选镜像但没有文件走镜像 —— 检查镜像连通性，或用 npmc mirror test 对比");
 
         Success("安装完成");
         return 0;
@@ -289,22 +172,18 @@ internal static class Program
         var component = Required(args);
         var paths = new LauncherPaths(ResolveRoot(args));
         var platform = Opt(args, "--platform") ?? "windows-x64";
-        var concurrency = OptInt(args, "--concurrency", 12);
-
-        using var http = HttpFileDownloader.CreateClient();
+        var settings = await LoadSettingsAsync(paths);
+        var concurrency = OptInt(args, "--concurrency", settings.DownloadConcurrency);
+        if (concurrency is < 1 or > 64) throw new ArgumentOutOfRangeException("--concurrency");
+        using var http = HttpFileDownloader.CreateClient(settings with { DownloadConcurrency = concurrency });
         var downloader = new HttpFileDownloader(http);
-        var installer = new MojangRuntimeInstaller(downloader, downloader.GetStringAsync);
+        using var monitor = new InstallMonitor(downloader, new ConsoleInstallProgress());
+        var installer = new MojangRuntimeInstaller(monitor.Downloader, downloader.GetStringAsync);
 
         Section($"运行时 {component} ({platform})");
-        var lastReport = 0;
-        var progress = new Progress<RuntimeProgress>(p =>
-        {
-            if (p.Completed - lastReport < 40 && p.Completed != p.Total) return;
-            lastReport = p.Completed;
-            Dim($"{p.Completed}/{p.Total}  {p.BytesDownloaded / 1024d / 1024d:N1} MB");
-        });
-
-        var result = await installer.InstallAsync(platform, component, paths, concurrency, progress);
+        monitor.Begin("Java");
+        var result = await installer.InstallAsync(platform, component, paths, concurrency, monitor);
+        monitor.Complete();
 
         Info($"文件       {result.TotalFiles} 个");
         Info($"下载       {result.BytesDownloaded / 1024d / 1024d:N1} MB");
@@ -394,6 +273,12 @@ internal static class Program
             account = accounts.Find(accountId) ?? accounts.Accounts.FirstOrDefault();
         }
 
+        var notice = new OfflineNotice(launcher.Root);
+        if (notice.ShouldShow(account, accounts))
+        {
+            Warn($"{OfflineNotice.Message} {OfflineNotice.Detail} {OfflineNotice.StoreUrl}");
+        }
+
         if (account is not null) Info($"账号     {account.Username} ({account.KindText})");
 
         string? accessToken = null;
@@ -432,7 +317,7 @@ internal static class Program
             logConfigFile: logConfig,
             gameDirectory: layout?.GameDirectory);
 
-        // 仅用于 P2P / 联机验证：把快速进入参数透传给 Minecraft。
+        // 把快速进入参数透传给 Minecraft。
         var extraGameArguments = new List<string>();
         if (Opt(args, "--server") is { Length: > 0 } serverAddress)
         {
@@ -466,50 +351,13 @@ internal static class Program
         if (settings.ExtraJvmArguments.Count > 0)
             plan = plan with { JvmArguments = plan.JvmArguments.Concat(settings.ExtraJvmArguments).ToList() };
 
-        // 仅用于联机/P2P 验证：允许额外注入 JVM 参数（例如测试用的 -javaagent）。
+        // 允许额外传入 JVM 参数（例如测试用的 -javaagent）。
         foreach (var extraJvmArgument in GetAll(args, "--jvm-arg"))
             plan = plan with { JvmArguments = plan.JvmArguments.Concat(new[] { extraJvmArgument }).ToList() };
 
         // 主机侧：自动注入 loopback Agent（可选离线 Agent），不再手工传 -javaagent。
-        if (Has(args, "--p2p-host"))
-        {
-            var loopbackAgent = Opt(args, "--p2p-loopback-agent")
-                                ?? Path.Combine(AppContext.BaseDirectory, "agent", "nmpc-loopback-agent.jar");
-            if (!File.Exists(loopbackAgent))
-            {
-                throw new InvalidOperationException(
-                    $"--p2p-host 需要 --p2p-loopback-agent 指向 nmpc-loopback-agent.jar：{loopbackAgent}");
-            }
-
-            plan = plan with
-            {
-                JvmArguments = plan.JvmArguments.Concat(new[]
-                {
-                    $"-javaagent:{Path.GetFullPath(loopbackAgent)}",
-                }).ToList(),
-            };
-
-            if (Opt(args, "--p2p-offline-agent") is { Length: > 0 } offlineAgent)
-            {
-                if (!File.Exists(offlineAgent))
-                {
-                    throw new InvalidOperationException($"找不到离线 Agent：{offlineAgent}");
-                }
-
-                plan = plan with
-                {
-                    JvmArguments = plan.JvmArguments.Concat(new[]
-                    {
-                        $"-javaagent:{Path.GetFullPath(offlineAgent)}",
-                    }).ToList(),
-                };
-            }
-
-            Section("P2P 主机");
-            Info($"Loopback  {Path.GetFullPath(loopbackAgent)}");
-            if (Opt(args, "--p2p-offline-agent") is { Length: > 0 } offline)
-                Info($"离线模式  {Path.GetFullPath(offline)}");
-        }
+        if (args.Any(arg => arg.StartsWith("--p2p-", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("公开版未启用 P2P 功能");
 
         if (!File.Exists(plan.JavaPath))
         {
@@ -526,49 +374,6 @@ internal static class Program
 
         Directory.CreateDirectory(paths.NativesDir(rootVersionId));
 
-        IdentityPipeServer? p2pPipe = null;
-        TpmDeviceKey? p2pKey = null;
-        if (Has(args, "--p2p-auth"))
-        {
-            var agentPath = Opt(args, "--p2p-agent");
-            if (string.IsNullOrWhiteSpace(agentPath) || !File.Exists(agentPath))
-                throw new InvalidOperationException("--p2p-auth 需要 --p2p-agent 指向 nmpc-p2p-agent.jar");
-
-            var roomId = Opt(args, "--p2p-room")
-                         ?? throw new InvalidOperationException("--p2p-auth 需要 --p2p-room");
-            var nodeId = Opt(args, "--p2p-node")
-                         ?? throw new InvalidOperationException("--p2p-auth 需要 --p2p-node");
-            var profileId = Opt(args, "--p2p-profile")
-                            ?? throw new InvalidOperationException("--p2p-auth 需要 --p2p-profile");
-            var sessionId = Opt(args, "--p2p-session")
-                            ?? throw new InvalidOperationException("--p2p-auth 需要 --p2p-session");
-
-            p2pKey = TpmDeviceKey.OpenOrCreate(Opt(args, "--p2p-key") ?? TpmLocalCheck.DefaultKeyName);
-            var binding = GameSessionBinding.Create(roomId, nodeId, profileId, sessionId);
-            p2pPipe = new IdentityPipeServer(
-                new PipeServerOptions
-                {
-                    Binding = binding,
-                    RequireLauncherParent = true,
-                    MaxSignaturesPerMinute = 60,
-                },
-                new TpmAuthChallengeSigner(p2pKey));
-
-            p2pPipe.Start();
-
-            plan = plan with
-            {
-                JvmArguments = plan.JvmArguments.Concat(new[]
-                {
-                    $"-javaagent:{Path.GetFullPath(agentPath)}=pipe={p2pPipe.PipeName};token={binding.SessionToken}",
-                }).ToList(),
-            };
-
-            Section("P2P 认证");
-            Info($"绑定  {binding.RoomId}/{binding.NodeId}/{binding.ProfileId}/{binding.GameSessionId}");
-            Info($"设备  {p2pKey.DeviceId}");
-            Info($"管道  {p2pPipe.PipeName}");
-        }
 
         Section("启动");
         Info($"java  {plan.JavaPath}");
@@ -587,25 +392,17 @@ internal static class Program
         };
         foreach (var a in plan.ToProcessArguments()) psi.ArgumentList.Add(a);
 
-        try
-        {
-            using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 java 进程");
-            process.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
-            process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync();
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 java 进程");
+        process.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        await process.WaitForExitAsync();
 
-            if (process.ExitCode == 0) Success("游戏正常退出（退出码 0）");
-            else Error($"游戏退出码 {process.ExitCode}");
+        if (process.ExitCode == 0) Success("游戏正常退出（退出码 0）");
+        else Error($"游戏退出码 {process.ExitCode}");
 
-            return process.ExitCode;
-        }
-        finally
-        {
-            if (p2pPipe is not null) await p2pPipe.DisposeAsync();
-            p2pKey?.Dispose();
-        }
+        return process.ExitCode;
     }
 
     // ------------------------------------------------------------- instance
@@ -927,7 +724,7 @@ internal static class Program
     }
 
     private static string DescribeSource(DownloadSource source) =>
-        source == DownloadSource.Bmclapi ? "BMCLAPI" : "官方";
+        source switch { DownloadSource.Bmclapi => "BMCLAPI", DownloadSource.Smart => "智能选择", _ => "官方" };
 
     private static string ShortHost(string url)
     {
@@ -1331,7 +1128,8 @@ internal static class Program
         var loaderVersion = Opt(rest, "--loader");
         var paths = new LauncherPaths(ResolveRoot(rest));
 
-        using var http = HttpFileDownloader.CreateClient();
+        var settings = await LoadSettingsAsync(paths);
+        using var http = HttpFileDownloader.CreateClient(settings);
         var downloader = new HttpFileDownloader(http);
         var installer = new FabricLoaderInstaller(http);
 
@@ -1350,7 +1148,8 @@ internal static class Program
         foreach (var version in versions.Take(3))
             Console.WriteLine($"  {version.Version}{(version.Stable ? "   (stable)" : "")}");
 
-        var result = await installer.InstallAsync(paths, gameVersion, loaderVersion, downloader);
+        var result = await installer.InstallAsync(paths, gameVersion, loaderVersion, downloader,
+            concurrency: settings.DownloadConcurrency);
 
         Section("结果");
         Ok($"已安装 {result.ProfileId}（加载器 {result.LoaderVersion}）");
@@ -1979,9 +1778,7 @@ internal static class Program
             case "source":
                 settings = settings with
                 {
-                    PreferredSource = string.Equals(value, "bmclapi", StringComparison.OrdinalIgnoreCase)
-                        ? DownloadSource.Bmclapi
-                        : DownloadSource.Official,
+                    PreferredSource = ParseSource(value),
                 };
                 break;
 
@@ -2068,14 +1865,18 @@ internal static class Program
     // -------------------------------------------------------------- helpers
 
     /// <summary>由 --source 参数或全局设置构造镜像路由器（默认官方优先，镜像作为回退）。</summary>
+    private static DownloadSource ParseSource(string value) => value.ToLowerInvariant() switch
+    {
+        "official" => DownloadSource.Official,
+        "bmclapi" => DownloadSource.Bmclapi,
+        "smart" => DownloadSource.Smart,
+        _ => throw new ArgumentException("下载源应为 official、bmclapi 或 smart")
+    };
+
     private static MirrorRouter CreateRouter(string[] args, LauncherSettings settings)
     {
         var sourceOption = Opt(args, "--source");
-        var source = sourceOption is null
-            ? settings.PreferredSource
-            : string.Equals(sourceOption, "bmclapi", StringComparison.OrdinalIgnoreCase)
-                ? DownloadSource.Bmclapi
-                : DownloadSource.Official;
+        var source = sourceOption is null ? settings.PreferredSource : ParseSource(sourceOption);
 
         return new MirrorRouter(settings.ToMirrorSettings() with { Source = source });
     }
@@ -2182,7 +1983,7 @@ internal static class Program
             Ok($"Minecraft  {result.MinecraftName} / {result.MinecraftUuid}");
             Info($"所有权     {result.EntitlementCount} 项");
             if (result.EntitlementCount == 0)
-                Warn("该账号没有 Minecraft 所有权（entitlements 为空）");
+                Warn("未检测到权益记录，请确认购买或订阅状态");
 
             if (Has(args, "--save"))
             {
@@ -2364,10 +2165,6 @@ internal static class Program
     private static IReadOnlyList<string> Candidates(MirrorRouter router, string url, ResourceKind kind)
         => router.Resolve(url, kind).Select(target => target.Url).ToList();
 
-    /// <summary>判断某个成功地址是不是镜像入口。</summary>
-    private static bool IsMirrorUrl(MirrorRouter router, string url)
-        => url.StartsWith(router.Settings.BmclapiBaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
-
     private static async Task<Core.Models.VersionJson> LoadVersionAsync(
         VersionManifestSource source, HttpFileDownloader downloader, LauncherPaths paths,
         string versionId, MirrorRouter router)
@@ -2478,245 +2275,6 @@ internal static class Program
         return 1;
     }
 
-    // ---------------------------------------------------------------- p2p
-
-    private static async Task<int> P2PAsync(string[] args)
-    {
-        if (args.Length > 0 && string.Equals(args[0], "device-id", StringComparison.OrdinalIgnoreCase))
-        {
-            return P2PDeviceId(args[1..]);
-        }
-
-        if (args.Length > 0 && string.Equals(args[0], "agent-host", StringComparison.OrdinalIgnoreCase))
-        {
-            return await P2PAgentHostAsync(args[1..]);
-        }
-
-        if (args.Length == 0 || !string.Equals(args[0], "enroll", StringComparison.OrdinalIgnoreCase))
-        {
-            Error("p2p 需要子命令：enroll / device-id / agent-host");
-            return 1;
-        }
-
-        return await P2PEnrollAsync(args[1..]);
-    }
-
-    private static async Task<int> P2PAgentHostAsync(string[] args)
-    {
-        var root = Opt(args, "--root") ?? ".data";
-        var output = Opt(args, "--out") ?? Path.Combine(root, "p2p", "agent.json");
-        var room = Opt(args, "--room") ?? "room-auth";
-        var node = Opt(args, "--node") ?? "node-auth";
-        var profile = Opt(args, "--profile") ?? "profile-auth";
-        var session = Opt(args, "--session") ?? "session-auth";
-        var agent = Opt(args, "--agent");
-        var keyName = Opt(args, "--key") ?? TpmLocalCheck.DefaultKeyName;
-
-        if (string.IsNullOrWhiteSpace(agent) || !File.Exists(agent))
-        {
-            Error("p2p agent-host 需要 --agent <nmpc-p2p-agent.jar>");
-            return 1;
-        }
-
-        try
-        {
-            using var key = TpmDeviceKey.OpenOrCreate(keyName);
-            // 管道名/token 由房间和设备确定性生成：agent-host 重启后，
-            // 已经启动的游戏仍能连回同名管道，不会因为 token 轮换变成 not_understood。
-            var tokenBytes = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-                $"nmpc-agent|{room}|{node}|{profile}|{session}|{key.DeviceId}"));
-            var token = Base64Url.Encode(tokenBytes);
-            var pipeName = "nmpc-p2p-" + Convert.ToHexString(SHA256.HashData(
-                System.Text.Encoding.UTF8.GetBytes($"pipe|{room}|{key.DeviceId}")))[..16].ToLowerInvariant();
-            var binding = GameSessionBinding.CreateWithToken(room, node, profile, session, token);
-            await using var pipe = new IdentityPipeServer(
-                new PipeServerOptions
-                {
-                    Binding = binding,
-                    PipeName = pipeName,
-                    RequireLauncherParent = false,
-                    MaxSignaturesPerMinute = 120,
-                },
-                new TpmAuthChallengeSigner(key));
-
-            pipe.Start();
-
-            var payload = new Dictionary<string, object?>
-            {
-                ["pipe"] = pipe.PipeName,
-                ["token"] = binding.SessionToken,
-                ["agent"] = Path.GetFullPath(agent),
-                ["loopback"] = Opt(args, "--loopback") is { Length: > 0 } loopback
-                    ? Path.GetFullPath(loopback)
-                    : null,
-                ["offline"] = Opt(args, "--offline") is { Length: > 0 } offline
-                    ? Path.GetFullPath(offline)
-                    : null,
-                ["room"] = room,
-                ["node"] = node,
-                ["profile"] = profile,
-                ["session"] = session,
-                ["device_id"] = key.DeviceId,
-                ["created_at"] = DateTimeOffset.UtcNow,
-            };
-
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-            await File.WriteAllTextAsync(
-                output,
-                JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
-            Console.WriteLine($"agent-host ready pipe={pipe.PipeName} device={key.DeviceId}");
-
-            await Task.Delay(Timeout.Infinite);
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Error($"agent-host 失败：{ex.GetBaseException().Message}");
-            return 1;
-        }
-    }
-
-    private static int P2PDeviceId(string[] args)
-    {
-        var keyName = Opt(args, "--key") ?? TpmLocalCheck.DefaultKeyName;
-        var output = Opt(args, "--out");
-
-        try
-        {
-            using var key = TpmDeviceKey.Open(keyName);
-            if (!string.IsNullOrWhiteSpace(output))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
-                File.WriteAllText(output, key.DeviceId);
-            }
-            else
-            {
-                Console.WriteLine(key.DeviceId);
-            }
-
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Error($"读取本机 TPM 设备身份失败：{ex.GetBaseException().Message}");
-            return 2;
-        }
-    }
-
-    private static async Task<int> P2PEnrollAsync(string[] args)
-    {
-        var server = Opt(args, "--server");
-        if (string.IsNullOrWhiteSpace(server))
-        {
-            Error("p2p enroll 需要 --server https://[ipv6]:8443");
-            return 1;
-        }
-
-        var thumbprint = Opt(args, "--thumbprint");
-        var keyName = Opt(args, "--key") ?? TpmLocalCheck.DefaultKeyName;
-        var root = Opt(args, "--root") ?? ".data";
-        var output = Opt(args, "--out") ?? Path.Combine(root, "p2p", "session.json");
-        var termsVersion = Opt(args, "--terms") ?? "1";
-
-        var handler = new HttpClientHandler();
-        if (!string.IsNullOrWhiteSpace(thumbprint))
-        {
-            handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
-            {
-                if (certificate is not null &&
-                    string.Equals(certificate.GetCertHashString(), thumbprint, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                return errors == System.Net.Security.SslPolicyErrors.None;
-            };
-        }
-
-        using var http = new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(10),
-        };
-
-        try
-        {
-            var challengeJson = await http.GetStringAsync(server.TrimEnd('/') + "/api/v1/enroll/challenge");
-            using var challengeDocument = JsonDocument.Parse(challengeJson);
-            var challenge = challengeDocument.RootElement.GetProperty("challenge").GetString();
-            if (string.IsNullOrWhiteSpace(challenge))
-            {
-                Error("服务器没有返回 challenge");
-                return 1;
-            }
-
-            using var key = TpmDeviceKey.OpenOrCreate(keyName);
-            var payload = new AuthChallengePayload(
-                challenge,
-                Base64Url.Encode(RandomNumberGenerator.GetBytes(32)),
-                key.DeviceId,
-                "enroll-session",
-                "enroll-node",
-                "enroll-profile",
-                "enroll-room",
-                Base64Url.Encode(RandomNumberGenerator.GetBytes(32)),
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-
-            var payloadBytes = payload.ToUtf8Bytes();
-            var signature = key.Sign(payloadBytes);
-
-            var request = new Dictionary<string, object?>
-            {
-                ["device_id"] = key.DeviceId,
-                ["public_key"] = Base64Url.Encode(key.SubjectPublicKeyInfo),
-                ["challenge"] = challenge,
-                ["signed_payload"] = Base64Url.Encode(payloadBytes),
-                ["signature"] = Base64Url.Encode(signature),
-            };
-
-            using var response = await http.PostAsJsonAsync(
-                server.TrimEnd('/') + "/api/v1/enroll",
-                request);
-            var responseText = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
-            {
-                Error($"注册失败：{(int)response.StatusCode} {responseText}");
-                return 1;
-            }
-
-            using var responseDocument = JsonDocument.Parse(responseText);
-            var rootElement = responseDocument.RootElement;
-            var token = rootElement.GetProperty("token").GetString();
-            if (string.IsNullOrWhiteSpace(token))
-            {
-                Error("服务器没有返回 token");
-                return 1;
-            }
-
-            var session = new
-            {
-                server_url = server.TrimEnd('/'),
-                thumbprint,
-                device_id = key.DeviceId,
-                token,
-                expires_at = rootElement.TryGetProperty("expires_at", out var expires) ? expires.ToString() : null,
-                terms_version = termsVersion,
-                created_at = DateTimeOffset.UtcNow,
-            };
-
-            var fullOutput = Path.GetFullPath(output);
-            Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!);
-            await File.WriteAllTextAsync(
-                fullOutput,
-                JsonSerializer.Serialize(session, new JsonSerializerOptions { WriteIndented = true }));
-            Console.WriteLine(JsonSerializer.Serialize(session));
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Error($"p2p enroll 失败：{ex.Message}");
-            return 1;
-        }
-    }
 
     private static void PrintHelp()
     {
@@ -2726,11 +2284,11 @@ internal static class Program
             用法:
               npmc probe   <版本>    [--root <目录>] [--memory <MB>]
                                      只组装参数并打印，不下载大文件、不启动游戏
-              npmc install <版本>    [--root <目录>] [--source official|bmclapi]
+              npmc install <版本>    [--root <目录>] [--source official|bmclapi|smart] [--reuse-from <游戏目录>]
                                                       下载版本（client.jar / 库 / log4j / 资源对象）
                                                       资源对象总是下载：缺了游戏进不去
                                      下载 client jar / libraries / log4j 配置 / assetIndex
-              npmc runtime <组件名>  [--root <目录>] [--platform windows-x64] [--concurrency 12]
+              npmc runtime <组件名>  [--root <目录>] [--platform windows-x64] [--concurrency 32]
                                      安装 Mojang 官方 Java 运行时到 <root>\runtime\<组件名>\
               npmc launch  <版本>    [--root <目录>] [--memory <MB>] [--instance <Id>]
                                       [--account <用户名|Id>] [--server <地址:端口>] [--world <存档名>]

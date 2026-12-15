@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -7,6 +8,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using NPMC.Launcher.App.ViewModels;
 using NPMC.Launcher.Core.Paths;
+using NPMC.Launcher.Infrastructure.Accounts;
 
 namespace NPMC.Launcher.App;
 
@@ -36,6 +38,7 @@ public partial class MainWindow : Window
         var paths = portable ? LauncherPaths.Portable(root) : new LauncherPaths(root);
         var viewModel = new MainWindowViewModel(paths)
         {
+            ConfirmOffline = ShowOfflineNoticeAsync,
             // 打开目录的三条路都失败时，把路径写进剪贴板作为兜底。
             // 剪贴板必须由窗口（TopLevel）提供，所以在这里注入而不是在 ViewModel 里直接取。
             CopyToClipboard = async text =>
@@ -50,6 +53,31 @@ public partial class MainWindow : Window
         // LoadAsync 内部已捕获全部异常并写进 Status，因此这里不需要额外的异常处理
         _loadTask = viewModel.LoadAsync();
     }
+
+    private Task<OfflineNoticeChoice> ShowOfflineNoticeAsync() =>
+        new OfflineNoticeWindow().ShowDialog<OfflineNoticeChoice>(this);
+
+    private async void OnPickGameCache(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "选择包含 assets、libraries 或 versions 的游戏目录", AllowMultiple = false,
+            });
+            if (folders.Count == 0) return;
+            var path = folders[0].TryGetLocalPath();
+            if (path is null || !new[] { "assets", "libraries", "versions" }.Any(d => Directory.Exists(Path.Combine(path, d))))
+            {
+                ViewModel.ReportSettingsFailure("请选择包含 assets、libraries 或 versions 的游戏目录。");
+                return;
+            }
+            ViewModel.SettingsGameCache = path;
+        }
+        catch (Exception ex) { ViewModel.ReportSettingsFailure(ex.Message); }
+    }
+
+    private void OnClearGameCache(object? sender, RoutedEventArgs e) => ViewModel.SettingsGameCache = "";
 
     private readonly Task _loadTask;
 
@@ -506,19 +534,6 @@ public partial class MainWindow : Window
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(WindowClosingEventArgs e)
-    {
-        try
-        {
-            P2PPageView?.StopAllForShutdown();
-        }
-        catch
-        {
-            // 退出清理不能反过来阻止窗口关闭
-        }
-
-        base.OnClosing(e);
-    }
 
     private void ToggleMaximize()
     {

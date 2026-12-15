@@ -93,11 +93,7 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            var directory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "NPMC-Launcher");
-            Directory.CreateDirectory(directory);
-            await File.WriteAllTextAsync(Path.Combine(directory, "curseforge.key"), key);
+            await Task.Run(() => CurseForgeKeyStore.Default.Save(key));
 
             CurseForgeApiKey = "";
             ReloadCurseForgeClient();

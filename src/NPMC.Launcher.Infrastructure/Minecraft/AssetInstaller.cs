@@ -1,3 +1,4 @@
+using NPMC.Launcher.Core.Settings;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using NPMC.Launcher.Core.Mirrors;
@@ -43,7 +44,7 @@ public sealed class AssetInstaller
     public async Task<AssetInstallResult> InstallAsync(
         LauncherPaths paths,
         string assetIndexId,
-        int concurrency = 16,
+        int concurrency = LauncherSettings.DefaultDownloadConcurrency,
         string? objectBaseUrl = null,
         IProgress<AssetProgress>? progress = null,
         CancellationToken ct = default)
@@ -53,11 +54,12 @@ public sealed class AssetInstaller
             throw new FileNotFoundException($"缺少 assetIndex 文件，请先执行 install：{indexPath}", indexPath);
 
         var json = await File.ReadAllTextAsync(indexPath, ct).ConfigureAwait(false);
-        var objects = ReadObjects(json);
+        var objects = ReadObjects(json).DistinctBy(item => item.Hash, StringComparer.OrdinalIgnoreCase).ToList();
 
         var baseUrl = (objectBaseUrl ?? OfficialObjectBase).TrimEnd('/');
         var total = objects.Count;
 
+        progress?.Report(new AssetProgress(0, total, 0));
         var downloaded = new int[1];
         var skipped = new int[1];
         var completed = new int[1];
@@ -79,7 +81,7 @@ public sealed class AssetInstaller
                     : _router.Resolve(url, ResourceKind.AssetObject).Select(target => target.Url).ToArray();
 
                 var outcome = await _downloader
-                    .EnsureFromAsync(candidates, destination, item.Hash, ct)
+                    .EnsureFromAsync(candidates, destination, item.Hash, ct, item.Size)
                     .ConfigureAwait(false);
                 var wrote = outcome.Downloaded;
 
@@ -92,18 +94,16 @@ public sealed class AssetInstaller
                 {
                     Interlocked.Increment(ref skipped[0]);
                 }
-
-                Interlocked.Increment(ref completed[0]);
-                progress?.Report(new AssetProgress(
-                    Volatile.Read(ref completed[0]), total, Interlocked.Read(ref bytes[0])));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 failures.Add($"{item.Hash}: {ex.Message}");
             }
             finally
             {
                 gate.Release();
+                progress?.Report(new AssetProgress(
+                    Interlocked.Increment(ref completed[0]), total, Interlocked.Read(ref bytes[0])));
             }
         });
 
@@ -130,7 +130,8 @@ public sealed class AssetInstaller
         {
             if (!entry.Value.TryGetProperty("hash", out var hashElement)) continue;
             var hash = hashElement.GetString();
-            if (string.IsNullOrEmpty(hash) || hash.Length < 2) continue;
+            if (hash is not { Length: 40 } || !hash.All(Uri.IsHexDigit))
+                throw new InvalidDataException($"资源索引中的 SHA1 不合法：{entry.Name}");
 
             long size = 0;
             if (entry.Value.TryGetProperty("size", out var sizeElement) && sizeElement.TryGetInt64(out var s))

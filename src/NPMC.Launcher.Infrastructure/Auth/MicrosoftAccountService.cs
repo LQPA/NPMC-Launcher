@@ -61,8 +61,12 @@ public sealed class MicrosoftAccountService
         // refresh token 可能轮换；先保存新的，再用 access token 换 Minecraft
         _tokens.Save(account.Id, microsoft.RefreshToken);
 
-        return await MicrosoftDeviceCodeAuth.CompleteAsync(
+        var result = await MicrosoftDeviceCodeAuth.CompleteAsync(
             http, microsoft.AccessToken, cancellationToken).ConfigureAwait(false);
+        if (!Guid.TryParse(result.MinecraftUuid, out var uuid) || uuid == Guid.Empty
+            || !Guid.TryParse(account.Uuid, out var expected) || uuid != expected)
+            throw new InvalidOperationException("微软游戏档案与本地账号不一致，请重新登录");
+        return result;
     }
 
     public void SaveLogin(string accountId, MicrosoftDeviceCodeAuth.Tokens tokens)

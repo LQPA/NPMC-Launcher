@@ -9,15 +9,15 @@ namespace NPMC.Launcher.Core.Tests;
 public class LauncherSettingsTests
 {
     [Fact]
-    public void Defaults_are_official_source_with_fallback()
+    public void Defaults_are_official_source_without_fallback()
     {
         var settings = new LauncherSettings();
 
         Assert.Equal(DownloadSource.Official, settings.PreferredSource);
-        Assert.True(settings.AllowSourceFallback);
+        Assert.False(settings.AllowSourceFallback);
         Assert.Equal(4096, settings.DefaultMemoryMb);
         Assert.False(settings.DefaultMemoryAuto);
-        Assert.True(settings.DownloadConcurrency > 0);
+        Assert.Equal(32, settings.DownloadConcurrency);
     }
 
     [Fact]

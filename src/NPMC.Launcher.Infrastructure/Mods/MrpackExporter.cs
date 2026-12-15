@@ -1,7 +1,6 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
-using System.Text;
 using NPMC.Launcher.Core.Modpacks;
 using NPMC.Launcher.Core.Mods;
 using NPMC.Launcher.Infrastructure.Hashing;

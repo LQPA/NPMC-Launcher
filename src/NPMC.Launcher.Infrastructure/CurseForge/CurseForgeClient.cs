@@ -176,16 +176,12 @@ public sealed class CurseForgeClient
         {
             try
             {
-                var path = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "NPMC-Launcher",
-                    "curseforge.key");
-
-                if (File.Exists(path)) raw = File.ReadAllText(path);
+                raw = CurseForgeKeyStore.Default.Load();
             }
             catch
             {
-                // 读不到就当未配置
+                problem = "无法读取或迁移 CurseForge 密钥，请在当前 Windows 用户下重新保存";
+                return false;
             }
         }
 

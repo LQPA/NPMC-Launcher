@@ -226,7 +226,9 @@ public sealed partial class MainWindowViewModel
             await ReloadAccountsAsync();
 
             SelectedAccount = Accounts.FirstOrDefault(item => item.Id == account.Id);
-            AccountStatus = $"微软账号「{account.Username}」登录成功，所有权 {login.Minecraft.EntitlementCount} 项";
+            AccountStatus = login.Minecraft.EntitlementCount == 0
+                ? $"微软账号「{account.Username}」登录成功，未检测到权益记录，请确认购买或订阅状态"
+                : $"微软账号「{account.Username}」登录成功，检测到 {login.Minecraft.EntitlementCount} 项权益";
             MicrosoftLoginStatus = "登录成功";
             _microsoftLoginHasError = false;
         }

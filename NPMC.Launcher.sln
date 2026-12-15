@@ -1,0 +1,64 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{22709E32-9D66-4A78-A06D-AC11C6D64528}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NPMC.Launcher.App", "src\NPMC.Launcher.App\NPMC.Launcher.App.csproj", "{3C18EEAC-8355-4371-926D-1747BED6D6D8}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NPMC.Launcher.Cli", "src\NPMC.Launcher.Cli\NPMC.Launcher.Cli.csproj", "{6D0FF864-3839-4DE0-A80B-51FC4D469651}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NPMC.Launcher.Core", "src\NPMC.Launcher.Core\NPMC.Launcher.Core.csproj", "{F214C066-B9D3-47B8-AC91-C04451F4F835}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NPMC.Launcher.Infrastructure", "src\NPMC.Launcher.Infrastructure\NPMC.Launcher.Infrastructure.csproj", "{11282521-6E6F-4BAD-B4B9-C578A0B42701}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{611C4CC8-D852-4021-8F9E-FF6DA5D5147E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NPMC.Launcher.App.Tests", "tests\NPMC.Launcher.App.Tests\NPMC.Launcher.App.Tests.csproj", "{3759E2EA-0E01-43C8-B8E4-051495713D65}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NPMC.Launcher.Core.Tests", "tests\NPMC.Launcher.Core.Tests\NPMC.Launcher.Core.Tests.csproj", "{65EF83A7-4818-4FC9-BED8-FCD61856B67D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{3C18EEAC-8355-4371-926D-1747BED6D6D8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3C18EEAC-8355-4371-926D-1747BED6D6D8}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3C18EEAC-8355-4371-926D-1747BED6D6D8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3C18EEAC-8355-4371-926D-1747BED6D6D8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6D0FF864-3839-4DE0-A80B-51FC4D469651}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6D0FF864-3839-4DE0-A80B-51FC4D469651}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6D0FF864-3839-4DE0-A80B-51FC4D469651}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6D0FF864-3839-4DE0-A80B-51FC4D469651}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F214C066-B9D3-47B8-AC91-C04451F4F835}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F214C066-B9D3-47B8-AC91-C04451F4F835}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F214C066-B9D3-47B8-AC91-C04451F4F835}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F214C066-B9D3-47B8-AC91-C04451F4F835}.Release|Any CPU.Build.0 = Release|Any CPU
+		{11282521-6E6F-4BAD-B4B9-C578A0B42701}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{11282521-6E6F-4BAD-B4B9-C578A0B42701}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{11282521-6E6F-4BAD-B4B9-C578A0B42701}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{11282521-6E6F-4BAD-B4B9-C578A0B42701}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3759E2EA-0E01-43C8-B8E4-051495713D65}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3759E2EA-0E01-43C8-B8E4-051495713D65}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3759E2EA-0E01-43C8-B8E4-051495713D65}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3759E2EA-0E01-43C8-B8E4-051495713D65}.Release|Any CPU.Build.0 = Release|Any CPU
+		{65EF83A7-4818-4FC9-BED8-FCD61856B67D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{65EF83A7-4818-4FC9-BED8-FCD61856B67D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{65EF83A7-4818-4FC9-BED8-FCD61856B67D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{65EF83A7-4818-4FC9-BED8-FCD61856B67D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{3C18EEAC-8355-4371-926D-1747BED6D6D8} = {22709E32-9D66-4A78-A06D-AC11C6D64528}
+		{6D0FF864-3839-4DE0-A80B-51FC4D469651} = {22709E32-9D66-4A78-A06D-AC11C6D64528}
+		{F214C066-B9D3-47B8-AC91-C04451F4F835} = {22709E32-9D66-4A78-A06D-AC11C6D64528}
+		{11282521-6E6F-4BAD-B4B9-C578A0B42701} = {22709E32-9D66-4A78-A06D-AC11C6D64528}
+		{3759E2EA-0E01-43C8-B8E4-051495713D65} = {611C4CC8-D852-4021-8F9E-FF6DA5D5147E}
+		{65EF83A7-4818-4FC9-BED8-FCD61856B67D} = {611C4CC8-D852-4021-8F9E-FF6DA5D5147E}
+	EndGlobalSection
+EndGlobal

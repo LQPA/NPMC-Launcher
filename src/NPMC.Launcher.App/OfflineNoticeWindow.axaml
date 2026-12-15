@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:accounts="using:NPMC.Launcher.Infrastructure.Accounts"
+        x:Class="NPMC.Launcher.App.OfflineNoticeWindow"
+        Title="离线启动提示 · NPMC Launcher"
+        Width="480" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaChromeHints="NoChrome"
+        Background="#1B1D23">
+  <StackPanel Background="#1B1D23">
+    <Border Background="#23262E" BorderBrush="#31353F" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="*,Auto" Height="40">
+        <Border Background="Transparent" PointerPressed="OnTitleBarPressed">
+          <TextBlock Text="NPMC Launcher" Margin="14,0" VerticalAlignment="Center"
+                     FontSize="12" FontWeight="SemiBold" Foreground="#E8EAED" />
+        </Border>
+        <Button Grid.Column="1" Classes="caption close" Content="✕" Click="OnCancel"
+                AutomationProperties.Name="关闭" ToolTip.Tip="关闭" />
+      </Grid>
+    </Border>
+
+    <StackPanel Margin="22,20" Spacing="12">
+      <TextBlock Text="离线启动提示" FontSize="16" FontWeight="SemiBold" Foreground="#F2F3F5" />
+      <TextBlock Text="{x:Static accounts:OfflineNotice.Message}" TextWrapping="Wrap"
+                 FontSize="13" LineHeight="22" Foreground="#C9CED6" />
+      <Border Background="#1F2A3A" BorderBrush="#315A86" BorderThickness="1"
+              CornerRadius="8" Padding="14,10">
+        <TextBlock Text="{x:Static accounts:OfflineNotice.Detail}" TextWrapping="Wrap"
+                   FontSize="12" LineHeight="20" Foreground="#DCE4F5" />
+      </Border>
+      <CheckBox x:Name="SuppressReminder" Content="下次不再提示" IsChecked="False"
+                FontSize="12" Foreground="#C9CED6" HorizontalAlignment="Left" />
+      <StackPanel x:Name="BrowserFallback" IsVisible="False" Spacing="6">
+        <TextBlock Text="无法打开浏览器，请复制以下网址访问官网。" Foreground="#B4BCC8" FontSize="12" />
+        <TextBox Text="{x:Static accounts:OfflineNotice.StoreUrl}" IsReadOnly="True" FontSize="12" />
+      </StackPanel>
+    </StackPanel>
+
+    <Border Background="#1F2229" BorderBrush="#31353F" BorderThickness="0,1,0,0" Padding="22,14">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+        <Button Content="前往官网购买" Click="OnOpenStore" Height="34" FontSize="12"
+                Background="Transparent" BorderThickness="0" Foreground="#8EC5FF" Padding="0,0,8,0" />
+        <Button Grid.Column="2" Content="取消" Click="OnCancel" IsCancel="True"
+                Height="34" Width="72" FontSize="12" Margin="0,0,8,0" />
+        <Button Grid.Column="3" Content="继续离线启动" Click="OnContinue"
+                Height="34" FontSize="12" Padding="16,0" Background="#315A86" Foreground="#FFFFFF" />
+      </Grid>
+    </Border>
+  </StackPanel>
+</Window>

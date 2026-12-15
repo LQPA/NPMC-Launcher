@@ -1,8 +1,8 @@
+using NPMC.Launcher.Infrastructure.Accounts;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
-using System.Text.Json;
 using Avalonia.Media.Imaging;
 using System.Windows.Input;
 using Avalonia.Threading;
@@ -74,16 +74,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _loaderDiskCache = new LoaderAvailabilityCache(launcher.Root);
         ApplySettingsToFields(_startupSettings);
         _settingsLoaded = true;
-
-        try
-        {
-            // 上一次启动器异常退出可能留下旧 agent.json，不能让新游戏误用旧 token。
-            File.Delete(Path.Combine(P2PContextDirectory, "agent.json"));
-            File.Delete(Path.Combine(P2PContextDirectory, "active-room.txt"));
-        }
-        catch
-        {
-        }
 
         ContentTabs = new ObservableCollection<ContentTabItem>
         {
@@ -284,23 +274,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             var settings = await LoadLauncherSettingsAsync();
-            var runtime = new MojangRuntimeInstaller(_downloader, _downloader.GetStringAsync);
-
-            var lastPercent = -1;
-            var progress = new Progress<RuntimeProgress>(report =>
-            {
-                if (report.Total <= 0) return;
-
-                var percent = (int)(report.Completed * 100.0 / report.Total);
-                if (percent == lastPercent) return;
-                lastPercent = percent;
-
-                Status = $"正在下载 Java {major}（{component}）… {percent}%"
-                         + $"  {report.BytesDownloaded / 1024d / 1024d:N0} MB";
-            });
-
-            var result = await runtime.InstallAsync(
-                "windows-x64", component, _launcher, settings.DownloadConcurrency, progress);
+            var result = await DownloadJavaAsync(component, settings.DownloadConcurrency,
+                p => Status = $"正在下载 Java {major}  {p.Describe()}");
 
             LauncherLog.Write(_launcher.Root,
                 $"启动前补齐 Java：{component}，{result.TotalFiles} 个文件，失败 {result.Failures.Count} 个");
@@ -1067,9 +1042,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>规则文件：与设置同目录，用户可编辑；不存在时进入导出页会自动写一份默认规则。</summary>
     public string ExportRulesPath => Path.Combine(_launcher.Root, "export-rules.txt");
 
-    /// <summary>联机 Agent Host 与实例启动共用的 p2p 数据目录。</summary>
-    public string P2PContextDirectory => Path.Combine(_launcher.Root, "p2p");
-
     private IReadOnlyList<string> _exportRuleLines = Array.Empty<string>();
 
     private bool _exportIncludeInstanceJvmArgs = true;
@@ -1550,88 +1522,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// 联机页激活房间后会启动 Agent Host 并写 p2p/agent.json。
-    /// 正常实例启动时在这里追加 javaagent，用户仍然从实例页启动自己的版本。
-    /// </summary>
-    private PreparedLaunch InjectP2PAgentArguments(PreparedLaunch prepared)
-    {
-        // 联机模块关闭时连注入也一并停掉：否则上一次留下的 p2p/agent.json
-        // 会让普通启动莫名带上 javaagent（残留 token 也是隐患）。
-        if (!P2PFeatureEnabled) return prepared;
-
-        var contextPath = Path.Combine(_launcher.Root, "p2p", "agent.json");
-        var activeRoomPath = Path.Combine(_launcher.Root, "p2p", "active-room.txt");
-
-        if (!File.Exists(contextPath) && File.Exists(activeRoomPath))
-        {
-            // 已经加入房间但 agent-host 尚未写完上下文：短暂等待。
-            // 避免用户立刻启动游戏时注入上次残留的旧 token。
-            for (var i = 0; i < 30 && !File.Exists(contextPath); i++)
-            {
-                Thread.Sleep(100);
-            }
-
-            if (!File.Exists(contextPath))
-            {
-                return prepared with
-                {
-                    Problems = prepared.Problems
-                        .Concat(new[] { "联机 Agent 尚未就绪，请稍后重试启动" })
-                        .ToList(),
-                };
-            }
-        }
-
-        if (!File.Exists(contextPath))
-        {
-            return prepared;
-        }
-
-        try
-        {
-            using var document = JsonDocument.Parse(File.ReadAllText(contextPath));
-            var root = document.RootElement;
-            var agent = root.TryGetProperty("agent", out var agentElement) ? agentElement.GetString() : null;
-            var pipe = root.TryGetProperty("pipe", out var pipeElement) ? pipeElement.GetString() : null;
-            var token = root.TryGetProperty("token", out var tokenElement) ? tokenElement.GetString() : null;
-            if (string.IsNullOrWhiteSpace(agent) || !File.Exists(agent) ||
-                string.IsNullOrWhiteSpace(pipe) || string.IsNullOrWhiteSpace(token))
-            {
-                return prepared;
-            }
-
-            var extra = new List<string>
-            {
-                $"-javaagent:{Path.GetFullPath(agent)}=pipe={pipe};token={token}",
-            };
-
-            foreach (var name in new[] { "loopback", "offline" })
-            {
-                if (root.TryGetProperty(name, out var element) &&
-                    element.GetString() is { Length: > 0 } path &&
-                    File.Exists(path))
-                {
-                    extra.Add($"-javaagent:{Path.GetFullPath(path)}");
-                }
-            }
-
-            LauncherLog.Write(_launcher.Root, $"P2P 启动注入 {extra.Count} 个 Agent（管道 {pipe}）");
-            return prepared with
-            {
-                Plan = prepared.Plan with
-                {
-                    JvmArguments = prepared.Plan.JvmArguments.Concat(extra).ToList(),
-                },
-            };
-        }
-        catch (Exception ex)
-        {
-            LauncherLog.Write(_launcher.Root, $"读取 P2P Agent 上下文失败：{ex.GetBaseException().Message}");
-            return prepared;
-        }
-    }
-
     private void ShowLaunchDiagnosis(LaunchDiagnosisReport report)
     {
         _launchDiagnosis = report;
@@ -1741,6 +1631,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
 
+    public Func<Task<OfflineNoticeChoice>>? ConfirmOffline { get; init; }
+
     private Task LaunchGameAsync() => LaunchGameCoreAsync(detailedDiagnostics: false);
 
     private Task DiagnoseLaunchAsync() => LaunchGameCoreAsync(detailedDiagnostics: true);
@@ -1786,6 +1678,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             var account = await ResolveLaunchAccountAsync(instance.Model);
+            var notice = new OfflineNotice(_launcher.Root);
+            if (notice.ShouldShow(account, _accountCatalog) && ConfirmOffline is not null)
+            {
+                if (!notice.ApplyChoice(await ConfirmOffline()))
+                {
+                    Status = "已取消离线启动";
+                    return;
+                }
+            }
             LaunchAccountName = account?.Username ?? "Player";
 
             string? accessToken = null;
@@ -1798,7 +1699,6 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             prepared = GameLauncher.Prepare(
                 _launcher, instance.Model, version, launcherSettings, account, accessToken);
-            prepared = InjectP2PAgentArguments(prepared);
 
             if (detailedDiagnostics)
             {
@@ -6105,7 +6005,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool IsP2PEnabled => P2PFeatureEnabled;
 
-    public string P2PToolTip => P2PFeatureEnabled ? "联机大厅" : "联机模块开发中，暂未开放";
+    public string P2PToolTip => P2PFeatureEnabled ? "联机大厅" : "联机模块已暂停开发";
 
     public bool IsP2PPage => _navPage == NavPage.P2P;
 
@@ -6804,7 +6704,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
             if (_allVersions is null)
             {
                 DownloadStatus = "正在获取版本清单…";
-                var installer = await CreateMinecraftInstallerAsync();
+                var downloadSettings = await new JsonSettingsStore(_launcher).LoadAsync();
+                using var downloadClient = CreateDownloadOverride(downloadSettings.DownloadConcurrency);
+                var installer = CreateMinecraftInstaller(downloadSettings, downloadClient);
 
                 var versions = await installer.GetVersionsAsync();
                 _allVersions = versions.ToList();
@@ -6862,22 +6764,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         try
         {
-            var installer = await CreateMinecraftInstallerAsync();
+            var downloadSettings = await new JsonSettingsStore(_launcher).LoadAsync();
+            using var downloadClient = CreateDownloadOverride(downloadSettings.DownloadConcurrency);
+            var installer = CreateMinecraftInstaller(downloadSettings, downloadClient);
 
             DownloadStatus = $"正在获取 {choice.Id} 的版本信息…";
+            var metadataTimer = Stopwatch.StartNew();
             var version = await installer.LoadVersionAsync(_launcher, choice.Id);
+            LauncherLog.Write(_launcher.Root, $"下载 {choice.Id}  版本信息 {metadataTimer.Elapsed.TotalSeconds:N1} 秒");
 
-            var progress = new Progress<MinecraftInstallProgress>(p =>
+            var progress = InstallProgress(choice.Id, p =>
             {
-                DownloadProgressText = p.Stage switch
-                {
-                    "assets" => $"资源对象 {p.Completed}/{p.Total}   已下载 {p.BytesDownloaded / 1024d / 1024d:N1} MB",
-                    "libraries" => $"库 {p.Completed}/{p.Total}",
-                    _ => p.Stage,
-                };
+                DownloadProgressText = p.Describe();
 
                 // 有总数就按比例推进，没有就退回滚动条
-                if (p.Total > 0)
+                if (p.Total > 1)
                 {
                     DownloadProgress = p.Completed * 100.0 / p.Total;
                     DownloadProgressIndeterminate = false;
@@ -6889,6 +6790,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             });
 
             DownloadStatus = $"正在下载 {choice.Id}…";
+            LauncherLog.Write(_launcher.Root, $"下载 {choice.Id}  并发 {downloadSettings.DownloadConcurrency}  首选源 {downloadSettings.PreferredSource}");
             var result = await installer.InstallAsync(_launcher, choice.Id, version, progress);
 
             DownloadStatus = $"本体完成：库 {result.LibrariesDownloaded} 个，资源对象 {result.AssetObjects} 个"
@@ -6898,16 +6800,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
             // 可选：装一个模组加载器，并把实例指向它的 profile 版本
             var instanceVersionId = choice.Id;
+            var loaderHttp = downloadClient ?? _http;
+            using var loaderMonitor = new InstallMonitor(
+                downloadClient is null ? _downloader : new HttpFileDownloader(loaderHttp), progress);
 
             if (_selectedLoader == LoaderKind.Fabric)
             {
                 DownloadStatus = $"正在安装 Fabric 加载器（游戏 {choice.Id}）…";
                 DownloadProgressText = "";
 
-                var fabric = new FabricLoaderInstaller(_http);
+                loaderMonitor.Begin(_selectedLoader.ToString());
+                var fabric = new FabricLoaderInstaller(loaderHttp);
                 // 用界面上选定的加载器版本；未选则让安装器取最新 stable
                 var fabricResult = await fabric.InstallAsync(
-                    _launcher, choice.Id, _selectedFabricLoader?.Version, _downloader);
+                    _launcher, choice.Id, _selectedFabricLoader?.Version, loaderMonitor.Downloader,
+                    concurrency: downloadSettings.DownloadConcurrency);
 
                 instanceVersionId = fabricResult.ProfileId;
                 DownloadStatus = $"Fabric {fabricResult.LoaderVersion} 已安装（库 {fabricResult.LibrariesDownloaded} 个）";
@@ -6917,7 +6824,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 DownloadStatus = $"正在安装 Forge {forgeChoice.Loader}（游戏 {choice.Id}）…";
                 DownloadProgressText = "";
 
-                var forge = new ForgeInstaller(_downloader);
+                loaderMonitor.Begin(_selectedLoader.ToString());
+                var forge = new ForgeInstaller(loaderMonitor.Downloader);
                 var forgePlan = await forge.PrepareAsync(
                     choice.Id, forgeChoice.Loader, Path.Combine(_launcher.Root, "cache", "forge"));
 
@@ -6937,9 +6845,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 DownloadStatus = $"正在安装 Quilt 加载器（游戏 {choice.Id}）…";
                 DownloadProgressText = "";
 
-                var quilt = new QuiltLoaderInstaller(_http);
+                loaderMonitor.Begin(_selectedLoader.ToString());
+                var quilt = new QuiltLoaderInstaller(loaderHttp);
                 var quiltResult = await quilt.InstallAsync(
-                    _launcher, choice.Id, _selectedQuiltLoader?.Version, _downloader);
+                    _launcher, choice.Id, _selectedQuiltLoader?.Version, loaderMonitor.Downloader,
+                    concurrency: downloadSettings.DownloadConcurrency);
 
                 instanceVersionId = quiltResult.ProfileId;
                 DownloadStatus = $"Quilt {quiltResult.LoaderVersion} 已安装（库 {quiltResult.LibrariesDownloaded} 个）";
@@ -6949,7 +6859,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 DownloadStatus = $"正在安装 NeoForge {neoChoice.Loader}（游戏 {choice.Id}）…";
                 DownloadProgressText = "";
 
-                var neo = new NeoForgeInstaller(_downloader);
+                loaderMonitor.Begin(_selectedLoader.ToString());
+                var neo = new NeoForgeInstaller(loaderMonitor.Downloader);
                 var neoPlan = await neo.PrepareAsync(
                     choice.Id, neoChoice.Loader, Path.Combine(_launcher.Root, "cache", "forge"));
 
@@ -6962,6 +6873,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 instanceVersionId = neoResult.VersionId;
                 DownloadStatus = $"NeoForge {neoChoice.Loader} 已安装（官方安装器，版本 {neoResult.VersionId}）";
             }
+
+            loaderMonitor.Complete();
 
             // 建实例：版本指向 fabric profile（若有），这样页签能力检测能识别到加载器
             var store = new JsonInstanceStore(_launcher);
@@ -7031,14 +6944,40 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _ => "愚人节版本",
     };
 
-    /// <summary>按全局设置构造安装器（镜像源、并发数都取自设置）。</summary>
-    private async Task<MinecraftInstaller> CreateMinecraftInstallerAsync()
-    {
-        var settings = await new JsonSettingsStore(_launcher).LoadAsync();
-        var router = new MirrorRouter(settings.ToMirrorSettings());
-        var source = VersionManifestSource.Create(router, _downloader);
+    private IProgress<MinecraftInstallProgress> InstallProgress(
+        string version, Action<MinecraftInstallProgress> update) =>
+        new Progress<MinecraftInstallProgress>(p =>
+        {
+            if (p.IsFinal)
+                LauncherLog.Write(_launcher.Root, $"下载 {version}  {p.Describe()}");
+            else
+                update(p);
+        });
 
-        return new MinecraftInstaller(_downloader, router, source, settings.DownloadConcurrency);
+    private async Task<RuntimeInstallResult> DownloadJavaAsync(
+        string component, int concurrency, Action<MinecraftInstallProgress> update)
+    {
+        using var client = CreateDownloadOverride(concurrency);
+        var downloader = client is null ? _downloader : new HttpFileDownloader(client);
+        using var monitor = new InstallMonitor(downloader, InstallProgress(component, update));
+        var installer = new MojangRuntimeInstaller(monitor.Downloader, downloader.GetStringAsync);
+        monitor.Begin("Java");
+        var result = await installer.InstallAsync("windows-x64", component, _launcher, concurrency, monitor);
+        monitor.Complete();
+        return result;
+    }
+
+    // 已启动的任务保留原连接池。并发设置变更后，新的安装任务独立使用匹配的连接上限。
+    private HttpClient? CreateDownloadOverride(int concurrency) =>
+        concurrency == _startupSettings.DownloadConcurrency ? null :
+            HttpFileDownloader.CreateClient(_startupSettings with { DownloadConcurrency = concurrency });
+
+    private MinecraftInstaller CreateMinecraftInstaller(LauncherSettings settings, HttpClient? client)
+    {
+        var downloader = client is null ? _downloader : new HttpFileDownloader(client);
+        var router = new MirrorRouter(settings.ToMirrorSettings());
+        var source = VersionManifestSource.Create(router, downloader);
+        return new MinecraftInstaller(downloader, router, source, settings.DownloadConcurrency, settings.GameCacheDirectory);
     }
 
     // ---- 下载页：区域切换与本地整合包 ----
@@ -7471,40 +7410,39 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
 
             // 本体下载：与版本下载同一套进度
-            var bodyProgress = new Progress<MinecraftInstallProgress>(p =>
+            var bodyProgress = InstallProgress(gameVersion, p =>
             {
                 if (p.Total <= 0)
                 {
                     ModpackProgressIndeterminate = true;
-                    ModpackProgress = p.Stage;
+                    ModpackProgress = p.Describe();
                     return;
                 }
 
-                ModpackProgress = p.Stage switch
-                {
-                    "assets" => $"资源对象 {p.Completed}/{p.Total}   已下载 {p.BytesDownloaded / 1024d / 1024d:N1} MB",
-                    "libraries" => $"库 {p.Completed}/{p.Total}",
-                    _ => p.Stage,
-                };
+                ModpackProgress = p.Describe();
 
                 ModpackProgressPercent = p.Completed * 100.0 / p.Total;
                 ModpackProgressIndeterminate = false;
             });
 
             ModpackStatus = $"正在下载游戏本体 {gameVersion}…";
-            var installer = await CreateMinecraftInstallerAsync();
+            var downloadSettings = await new JsonSettingsStore(_launcher).LoadAsync();
+            using var downloadClient = CreateDownloadOverride(downloadSettings.DownloadConcurrency);
+            var installer = CreateMinecraftInstaller(downloadSettings, downloadClient);
             var version = await installer.LoadVersionAsync(_launcher, gameVersion);
             await installer.InstallAsync(_launcher, gameVersion, version, bodyProgress, cancellationToken);
 
             var instanceVersion = gameVersion;
+            var packDownloader = downloadClient is null ? _downloader : new HttpFileDownloader(downloadClient);
 
             if (plan.Index.IsFabric)
             {
                 ModpackStatus = $"正在安装 Fabric {plan.Index.LoaderVersion}…";
 
-                var fabric = new FabricLoaderInstaller(_http);
+                var fabric = new FabricLoaderInstaller(downloadClient ?? _http);
                 var fabricResult = await fabric.InstallAsync(
-                    _launcher, gameVersion, plan.Index.LoaderVersion, _downloader, cancellationToken);
+                    _launcher, gameVersion, plan.Index.LoaderVersion, packDownloader, cancellationToken,
+                    downloadSettings.DownloadConcurrency);
 
                 instanceVersion = fabricResult.ProfileId;
             }
@@ -7512,9 +7450,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             {
                 ModpackStatus = $"正在安装 Quilt {plan.Index.LoaderVersion}…";
 
-                var quilt = new QuiltLoaderInstaller(_http);
+                var quilt = new QuiltLoaderInstaller(downloadClient ?? _http);
                 var quiltResult = await quilt.InstallAsync(
-                    _launcher, gameVersion, plan.Index.LoaderVersion, _downloader, cancellationToken);
+                    _launcher, gameVersion, plan.Index.LoaderVersion, packDownloader, cancellationToken,
+                    downloadSettings.DownloadConcurrency);
 
                 instanceVersion = quiltResult.ProfileId;
                 ModpackStatus = $"Quilt {quiltResult.LoaderVersion} 已安装（库 {quiltResult.LibrariesDownloaded} 个）";
