@@ -1,13 +1,15 @@
 ﻿param(
-    [string]$Root = 'D:\Agents\NPMC-Launcher',
-    [string]$JavaHome = 'D:\Agents\NPMC-Launcher\.data\runtime\java-runtime-gamma'
+    [string]$Root = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
+    [string]$JavaHome = $env:JAVA_HOME,
+    [string]$AsmPath = (Join-Path $Root '.data\libraries\org\ow2\asm\asm\9.11\asm-9.11.jar')
 )
 
 $ErrorActionPreference = 'Stop'
 
 $src = Join-Path $Root 'tools\skin-agent\src'
 $out = Join-Path $Root 'tools\skin-agent\out'
-$asm = Join-Path $Root '.data\libraries\org\ow2\asm\asm\9.11\asm-9.11.jar'
+$asm = $AsmPath
+if (-not $JavaHome) { $JavaHome = Join-Path $Root '.data\runtime\java-runtime-gamma' }
 $resourceDir = Join-Path $Root 'src\NPMC.Launcher.Infrastructure\Skins\Agent'
 
 $javac = Join-Path $JavaHome 'bin\javac.exe'
@@ -39,6 +41,9 @@ Remove-Item $asmZip -Force
 function Add-Asm {
     param([string]$Classes)
 
+    $metadata = Join-Path $Classes 'META-INF'
+    New-Item -ItemType Directory -Force -Path $metadata | Out-Null
+    Copy-Item (Join-Path $Root 'licenses\ASM.txt') (Join-Path $metadata 'LICENSE-ASM.txt')
     Copy-Item (Join-Path $asmExtract 'org') $Classes -Recurse -Force
 }
 

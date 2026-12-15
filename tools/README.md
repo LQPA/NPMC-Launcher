@@ -1,12 +1,15 @@
 # tools
 
-仓库自带的开发脚本。两个文件都是纯文本、不含机器相关路径、不含密钥，所以随仓库分发。
+发布时使用 PowerShell 7，在仓库根目录运行 .\tools\publish.ps1。请分发完整输出目录，并检查 SOURCE.zip 内容。
 
 > 判定标准与本仓库 `.gitignore` 的用语一致：**"本机专用脚本"不入库**（如 `build.ps1`、`push.ps1`，
 > 它们绑定了本机的 `DOTNET_CLI_HOME` 与 `-m:1` 之类 workaround）；**可复现的工具脚本入库**。
 
 | 脚本 | 用途 |
 |---|---|
+| `publish.ps1` | 构建 Windows 发布包，可用 -NoSign 跳过签名 |
+| `release-materials.ps1` | 由发布脚本调用，生成源码归档、版本信息和许可清单 |
+| `skin-agent/build.ps1` | 重建皮肤组件，依赖见根目录 README |
 | `verify-commit.ps1` | 提交前守卫：拦截"文件数异常多"、"误提交运行时目录"、"单文件超过 5 MB" |
 | `sign-local.ps1` | 生成自签名代码签名证书并给 exe 签名，用于把"未知发布者"换成证书名 |
 

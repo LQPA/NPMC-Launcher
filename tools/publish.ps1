@@ -61,7 +61,7 @@ New-Item -ItemType Directory -Path $target -Force | Out-Null
 
 # ---- 构建参数（与仓库其它脚本一致：项目内缓存、单进程构建） ----
 $env:DOTNET_CLI_HOME = Join-Path $repoRoot '.dotnet-home'
-$env:NUGET_PACKAGES = Join-Path $repoRoot '.nuget'
+if (-not $env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = Join-Path $repoRoot '.nuget' }
 $env:DOTNET_NOLOGO = '1'
 
 $publishArgs = @(
@@ -91,10 +91,13 @@ else {
 }
 
 Write-Host ""
-& dotnet @publishArgs
+Push-Location $repoRoot
+try { & dotnet @publishArgs } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) {
     throw "发布失败（dotnet publish 退出码 $LASTEXITCODE）"
 }
+
+& (Join-Path $PSScriptRoot 'release-materials.ps1') -Stage $staging -Runtime $Runtime -SelfContained (-not $FrameworkDependent)
 
 # ---- 结果 ----
 $stagedExe = Join-Path $staging 'NPMC.Launcher.App.exe'
@@ -294,6 +297,7 @@ catch {
 # ---- 发布清单（SHA256） ----
 $releaseFiles = @()
 $releaseFiles += Get-Item $exe
+$releaseFiles += Get-Item (Join-Path $target 'SOURCE.zip')
 $startScriptPath = Join-Path $target 'start.cmd'
 if (Test-Path $startScriptPath) { $releaseFiles += Get-Item $startScriptPath }
 
@@ -319,7 +323,7 @@ if ($FrameworkDependent) {
     Write-Host "目标机器需要安装 .NET 8 Desktop Runtime。" -ForegroundColor Yellow
 }
 else {
-    Write-Host "直接把该 exe 拷给用户即可，双击运行（不会弹控制台，也不需要 launch-hidden.vbs）。" -ForegroundColor Green
+    Write-Host "请分发完整发布目录，包括源码和许可证。" -ForegroundColor Green
 }
 
 Write-Host ""
