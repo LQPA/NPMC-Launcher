@@ -426,12 +426,6 @@ public static class GameLauncher
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
-        process.Exited += (_, _) =>
-        {
-            CloseQuietly(stdoutWriter);
-            CloseQuietly(stderrWriter);
-        };
-
         // 高级选项：自定义窗口标题（Win32 外部改名，运行期间持续保持）
         if (!string.IsNullOrWhiteSpace(windowTitle)) GameWindowTitle.Start(process, windowTitle!);
 
@@ -502,7 +496,13 @@ public static class GameLauncher
 
     private static void WriteLine(StreamWriter? writer, string? line, LogRedactor redactor, Action<string>? onOutput)
     {
-        if (line is null) return;
+        // 进程可能在注册 Exited 前就退出，也可能退出时仍有最后几行待读。
+        // 两条管道各自在 EOF 关闭日志，WaitForExitAsync 返回时写入已完成。
+        if (line is null)
+        {
+            CloseQuietly(writer);
+            return;
+        }
         var clean = redactor.Clean(line);
         try { writer?.WriteLine(clean); } catch { }
         try { onOutput?.Invoke(clean); } catch { /* 界面更新失败不能中断管道读取。 */ }

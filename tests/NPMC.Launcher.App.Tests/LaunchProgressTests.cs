@@ -194,6 +194,12 @@ public sealed class LaunchProgressTests : IDisposable
         using var process = GameLauncher.Start(new PreparedLaunch { Plan = plan, Problems = [] }, onOutput: _output.Receive);
         await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(0, process.ExitCode);
+        using var stdout = File.Open(GameLauncher.StdoutLogPath(_root), FileMode.Open, FileAccess.Read, FileShare.None);
+        using var stderr = File.Open(GameLauncher.StderrLogPath(_root), FileMode.Open, FileAccess.Read, FileShare.None);
+        using var reader = new StreamReader(stdout);
+        var saved = await reader.ReadToEndAsync();
+        Assert.Contains("sample", saved);
+        Assert.DoesNotContain("secret-", saved);
         Assert.Contains("sample", _output.ReadLog());
         Assert.DoesNotContain("secret-", _output.ReadLog());
         Assert.DoesNotContain("secret-", Start().Summary);
